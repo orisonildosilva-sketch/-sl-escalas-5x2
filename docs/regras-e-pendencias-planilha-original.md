@@ -29,10 +29,10 @@ Para 25/12/2026 e 01/01/2027, a regra operacional definida pelo gestor é folga 
 
 ## Pendências identificadas
 
-1. A aba Domingos e feriados indica pessoas para cobertura que aparecem como FOLGA no Calendário diário.
+1. Foram encontradas 21 divergências: a aba Domingos e feriados indica pessoas para cobertura que aparecem como FOLGA no Calendário diário.
 2. Algumas propostas de trabalho do Comercial aos domingos conflitam com a escala própria e as folgas do calendário.
 3. A cobertura proposta para Natal e 1º de janeiro conflita com a regra de folga geral informada pelo gestor.
-4. Amanda/DP tem jornada de 40h, diferente da referência de 42h; confirmar horário e intervalo.
+4. Amanda/DP: a orientação indica 40h, mas a aba Horários por dia inclui dias de 10h em algumas semanas, o que pode totalizar 42h. Corrigir e confirmar com DP antes de publicar.
 5. Jessica tem horário individual pendente de confirmação.
 6. Equipe externa de Iguatu precisa confirmar horários, intervalos e cobertura.
 7. As marcações EXTRA do Financeiro em 25/12 e 01/01 não têm horário definido.
