@@ -192,7 +192,7 @@ app.get('/api/schedules/:id/validation', auth, async (req, res) => {
   const result = await pool.query('SELECT a.work_date::text, a.day_type, a.start_time::text, a.end_time::text, a.break_minutes, e.id AS employee_id, e.full_name, e.weekly_hours, d.name AS department_name FROM shift_assignments a JOIN employees e ON e.id=a.employee_id LEFT JOIN departments d ON d.id=e.department_id WHERE a.schedule_id=$1 ORDER BY e.full_name,a.work_date', [req.params.id]);
   const byPersonDate = new Map(result.rows.map(r => [r.full_name+'|'+r.work_date, r]));
   const conflicts = [];
-  const splitNames = value => String(value || '').split(/\\s+e\\s+|,\\s*/).map(x=>x.trim()).filter(Boolean);
+  const splitNames = value => String(value || '').split(/\s+e\s+|,\s*/).map(x=>x.trim()).filter(Boolean);
   for (const day of (model.coverage || [])) {
     for (const field of ['technicians','support','commercial','finance','assare']) {
       const raw = String(day[field] || '');
@@ -217,7 +217,7 @@ app.get('/api/schedules/:id/validation', auth, async (req, res) => {
       if (['trabalho','extra','plantao'].includes(row.day_type)) {
         g.days++;
         if (row.start_time && row.end_time) {
-          const mins=t=>{const m=String(t).match(/(\\d{2}):(\\d{2})/);return m?Number(m[1])*60+Number(m[2]):0;};
+          const mins=t=>{const m=String(t).match(/(\d{2}):(\d{2})/);return m?Number(m[1])*60+Number(m[2]):0;};
           let span=mins(row.end_time)-mins(row.start_time); if(span<0)span+=1440;
           g.hours+=(span-Number(row.break_minutes||0))/60;
         }
