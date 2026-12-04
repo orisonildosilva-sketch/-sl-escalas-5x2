@@ -4,3 +4,4 @@
 
 .day-select.extra{background:#fff0e4;color:#a94c0b;border-color:#f4d0b4}.day-select.ferias{background:#f4eaff;color:#633b91;border-color:#dfc9f4}.day-select.plantao{background:#e7f7ef;color:#176b45;border-color:#c7e8d5}.day-select.pendente{background:#fff8d9;color:#81620b;border-color:#f0e1a2}
 .schedule-cell{display:flex;flex-direction:column;gap:3px;min-width:76px}.shift-time{font-size:10px;line-height:1.2;color:#526071;white-space:nowrap}.shift-time.pending{color:#9a6700;font-style:italic}.day-select{width:100%}
+.weekly-audit{margin-top:16px}.audit-table td small{display:block;color:#64748b;font-size:11px}.audit-warning{color:#9a6700;font-weight:600}.success-text{color:#176b45;padding:8px 0}.audit-table{min-width:720px}
