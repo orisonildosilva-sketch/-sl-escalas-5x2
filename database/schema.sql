@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS employees (
   active BOOLEAN NOT NULL DEFAULT TRUE,
   notes TEXT,
   weekly_hours NUMERIC(5,2),
+  cycle_mode TEXT NOT NULL DEFAULT 'alternada' CHECK (cycle_mode IN ('alternada','individual')),
+  cycle_start_date DATE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
