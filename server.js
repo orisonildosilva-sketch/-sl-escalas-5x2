@@ -96,6 +96,16 @@ app.post('/api/departments', auth, admin, async (req, res) => {
     res.status(201).json(r.rows[0]);
   } catch (e) { res.status(409).json({ error: 'Setor já cadastrado ou dados inválidos.' }); }
 });
+app.delete('/api/departments/:id', auth, admin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Setor inválido.' });
+  const used = await pool.query('SELECT count(*)::int AS total FROM employees WHERE department_id=$1', [id]);
+  if (used.rows[0].total > 0) return res.status(409).json({ error: 'Este setor possui colaboradores vinculados. Transfira ou exclua os colaboradores antes de excluir o setor.' });
+  const r = await pool.query('DELETE FROM departments WHERE id=$1 RETURNING id,name', [id]);
+  if (!r.rowCount) return res.status(404).json({ error: 'Setor não encontrado.' });
+  await audit(req.user.id, 'delete', 'department', id, r.rows[0]);
+  res.json({ ok: true });
+});
 app.get('/api/employees', auth, async (_req, res) => {
   const r = await pool.query('SELECT e.*, d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id=e.department_id ORDER BY e.full_name');
   res.json(r.rows);
@@ -114,6 +124,14 @@ app.patch('/api/employees/:id', auth, admin, async (req, res) => {
   if (!r.rowCount) return res.status(404).json({ error: 'Colaborador não encontrado.' });
   await audit(req.user.id, 'update', 'employee', req.params.id, req.body);
   res.json(r.rows[0]);
+});
+app.delete('/api/employees/:id', auth, admin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Colaborador inválido.' });
+  const r = await pool.query('UPDATE employees SET active=false WHERE id=$1 AND active=true RETURNING id,full_name', [id]);
+  if (!r.rowCount) return res.status(404).json({ error: 'Colaborador não encontrado ou já inativo.' });
+  await audit(req.user.id, 'deactivate', 'employee', id, r.rows[0]);
+  res.json({ ok: true, message: 'Colaborador desativado. O histórico das escalas foi preservado.' });
 });
 app.get('/api/holidays', auth, async (_req, res) => {
   const r = await pool.query('SELECT * FROM holidays ORDER BY holiday_date');
@@ -137,6 +155,26 @@ app.post('/api/schedules', auth, admin, async (req, res) => {
   res.status(201).json(r.rows[0]);
 });
 
+app.delete('/api/schedules/:id', auth, admin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Escala inválida.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query('SELECT id,title,start_date,end_date FROM schedules WHERE id=$1 FOR UPDATE', [id]);
+    if (!found.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Escala não encontrada.' });
+    }
+    await audit(req.user.id, 'delete', 'schedule', id, found.rows[0]);
+    await client.query('DELETE FROM schedules WHERE id=$1', [id]);
+    await client.query('COMMIT');
+    res.json({ ok: true, message: 'Escala e suas marcações foram excluídas.' });
+  } catch (e) {
+    await client.query('ROLLBACK');
+    res.status(400).json({ error: e.message || 'Não foi possível excluir a escala.' });
+  } finally { client.release(); }
+});
 app.post('/api/schedules/import-planilha', auth, admin, async (req, res) => {
   const model = JSON.parse(fs.readFileSync(path.join(__dirname, 'data/planilha-original.json'), 'utf8'));
   const client = await pool.connect();
