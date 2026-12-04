@@ -44,6 +44,9 @@ async function init() {
   const schema = fs.readFileSync(path.join(__dirname, 'database/schema.sql'), 'utf8');
   await pool.query(schema);
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekly_hours NUMERIC(5,2) NOT NULL DEFAULT 42');
+  await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_mode TEXT NOT NULL DEFAULT \'alternada\'');
+  await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_start_date DATE');
+  await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_cycle_mode_check; ALTER TABLE employees ADD CONSTRAINT employees_cycle_mode_check CHECK (cycle_mode IN ('alternada','individual'));");
   await pool.query('UPDATE employees SET weekly_hours=42 WHERE weekly_hours IS NULL');
   await pool.query('ALTER TABLE employees ALTER COLUMN weekly_hours SET DEFAULT 42');
   await pool.query('ALTER TABLE employees ALTER COLUMN weekly_hours SET NOT NULL');
@@ -101,13 +104,13 @@ app.post('/api/employees', auth, admin, async (req, res) => {
   const name = String(req.body.full_name || '').trim();
   const departmentId = req.body.department_id || null;
   if (!name) return res.status(400).json({ error: 'Informe o nome do colaborador.' });
-  const r = await pool.query('INSERT INTO employees(full_name,department_id,notes,weekly_hours) VALUES($1,$2,$3,$4) RETURNING *', [name, departmentId, req.body.notes || null, req.body.weekly_hours || null]);
+  const r = await pool.query('INSERT INTO employees(full_name,department_id,notes,weekly_hours,cycle_mode,cycle_start_date) VALUES($1,$2,$3,$4,$5,$6) RETURNING *', [name, departmentId, req.body.notes || null, req.body.weekly_hours || null, req.body.cycle_mode === 'individual' ? 'individual' : 'alternada', req.body.cycle_start_date || null]);
   await audit(req.user.id, 'create', 'employee', r.rows[0].id, { full_name: name, department_id: departmentId });
   res.status(201).json(r.rows[0]);
 });
 app.patch('/api/employees/:id', auth, admin, async (req, res) => {
-  const r = await pool.query('UPDATE employees SET full_name=COALESCE($1,full_name), department_id=COALESCE($2,department_id), active=COALESCE($3,active), notes=COALESCE($4,notes), weekly_hours=COALESCE($5,weekly_hours) WHERE id=$6 RETURNING *',
-    [req.body.full_name || null, req.body.department_id ?? null, req.body.active ?? null, req.body.notes ?? null, req.body.weekly_hours ?? null, req.params.id]);
+  const r = await pool.query('UPDATE employees SET full_name=COALESCE($1,full_name), department_id=COALESCE($2,department_id), active=COALESCE($3,active), notes=COALESCE($4,notes), weekly_hours=COALESCE($5,weekly_hours), cycle_mode=COALESCE($6,cycle_mode), cycle_start_date=COALESCE($7,cycle_start_date) WHERE id=$8 RETURNING *',
+    [req.body.full_name || null, req.body.department_id ?? null, req.body.active ?? null, req.body.notes ?? null, req.body.weekly_hours ?? null, req.body.cycle_mode ?? null, req.body.cycle_start_date ?? null, req.params.id]);
   if (!r.rowCount) return res.status(404).json({ error: 'Colaborador não encontrado.' });
   await audit(req.user.id, 'update', 'employee', req.params.id, req.body);
   res.json(r.rows[0]);
@@ -300,7 +303,7 @@ app.post('/api/schedules/generate', auth, admin, async (req,res)=>{
     return res.status(400).json({error:'Informe início e fim válidos para a nova escala.'});
   const span=(Date.parse(end_date+'T00:00:00Z')-Date.parse(start_date+'T00:00:00Z'))/86400000+1;
   if(span>62)return res.status(400).json({error:'O gerador aceita períodos de até 62 dias por vez.'});
-  const employeesResult=await pool.query("SELECT e.id,e.full_name,e.notes,e.weekly_hours,d.id AS department_id,d.name AS department_name,d.schedule_mode FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.active=true ORDER BY d.name,e.full_name");
+  const employeesResult=await pool.query("SELECT e.id,e.full_name,e.notes,e.weekly_hours,e.cycle_mode,e.cycle_start_date::text,d.id AS department_id,d.name AS department_name,d.schedule_mode FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.active=true ORDER BY d.name,e.full_name");
   if(!employeesResult.rowCount)return res.status(400).json({error:'Cadastre ou importe os colaboradores antes de gerar.'});
   const holidayResult=await pool.query('SELECT holiday_date::text,title FROM holidays WHERE holiday_date BETWEEN $1 AND $2 ORDER BY holiday_date',[start_date,end_date]);
   const prior=await pool.query("SELECT DISTINCT ON (a.employee_id) a.employee_id,a.start_time::text FROM shift_assignments a JOIN schedules s ON s.id=a.schedule_id WHERE s.end_date < $1 AND a.start_time IS NOT NULL ORDER BY a.employee_id,s.end_date DESC,a.work_date DESC",[start_date]);
