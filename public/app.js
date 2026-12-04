@@ -13,7 +13,80 @@ async function boot(){
 }
 function showApp(){ $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); $('#user-email').textContent=state.user.email; navigate(state.page); }
 $('#login-form').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target);try{const d=await api('/login',{method:'POST',body:JSON.stringify({email:f.get('email'),password:f.get('password')})});state.user=d.user;$('#login-error').textContent='';showApp();}catch(err){$('#login-error').textContent=err.message;}});
-$('#logout').addEventListener('click',async()=>{await api('/logout',{method:'POST'});state.user=null;boot();});
+$('#logout').addEventListener('click',async()=>{await api('/logout',{method:'POST'});state.user=null;
+function xmlEscape(value){
+  return String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
+}
+function excelColumnName(index){
+  let name='';let n=index+1;
+  while(n){const rem=(n-1)%26;name=String.fromCharCode(65+rem)+name;n=Math.floor((n-1)/26);}
+  return name;
+}
+function excelCell(value, style=''){
+  return '<Cell'+(style?' ss:StyleID="'+style+'"':'')+'><Data ss:Type="String">'+xmlEscape(value)+'</Data></Cell>';
+}
+async function exportScheduleByDepartment(scheduleId){
+  if(!scheduleId){alert('Selecione um período de escala antes de exportar.');return;}
+  const button=$('#export-sector-xls');
+  const oldLabel=button?.textContent;
+  if(button){button.disabled=true;button.textContent='Preparando Excel...';}
+  try{
+    const [assignments]=await Promise.all([api('/schedules/'+scheduleId+'/assignments')]);
+    const schedule=state.schedules.find(s=>String(s.id)===String(scheduleId));
+    if(!schedule)throw new Error('Período de escala não encontrado.');
+    const active=state.employees.filter(e=>e.active);
+    const groups=new Map();
+    for(const person of active){
+      const sector=person.department_name||'Sem setor';
+      if(!groups.has(sector))groups.set(sector,[]);
+      groups.get(sector).push(person);
+    }
+    if(!groups.size)throw new Error('Não há colaboradores ativos para exportar.');
+    const start=new Date(String(schedule.start_date).slice(0,10)+'T12:00:00');
+    const end=new Date(String(schedule.end_date).slice(0,10)+'T12:00:00');
+    const dates=[];
+    for(let d=new Date(start);d<=end;d.setDate(d.getDate()+1))dates.push(new Date(d));
+    if(dates.length>62)throw new Error('O período ultrapassa 62 dias. Divida a escala antes de exportar.');
+    const map=new Map(assignments.map(a=>[String(a.employee_id)+'|'+String(a.work_date).slice(0,10),a]));
+    const weekdays=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
+    const labels={trabalho:'TRABALHO',folga:'FOLGA',feriado:'FERIADO',extra:'EXTRA',ferias:'FÉRIAS',plantao:'PLANTÃO',pendente:'PENDENTE'};
+    const usedNames=new Set();
+    const sheets=[];
+    for(const [sector,people] of groups){
+      let sheetName=sector.replace(/[\\/?*\[\]:]/g,' ').trim().slice(0,31)||'Setor';
+      const base=sheetName;let suffix=2;
+      while(usedNames.has(sheetName)){sheetName=(base.slice(0,27)+' '+suffix++).slice(0,31);}
+      usedNames.add(sheetName);
+      const rows=[];
+      rows.push('<Row>'+excelCell('SEM LIMITE TELECOM · '+sector,'Title')+'</Row>');
+      rows.push('<Row>'+excelCell('Escala: '+schedule.title+' | Período: '+String(schedule.start_date).slice(0,10)+' a '+String(schedule.end_date).slice(0,10))+'</Row>');
+      rows.push('<Row>'+excelCell('Colaborador')+dates.map(d=>excelCell(weekdays[d.getDay()]+' '+d.toLocaleDateString('pt-BR'))).join('')+'</Row>');
+      for(const person of people.sort((a,b)=>a.full_name.localeCompare(b.full_name,'pt-BR'))){
+        const cells=[excelCell(person.full_name)];
+        for(const d of dates){
+          const date=d.toISOString().slice(0,10);
+          const a=map.get(String(person.id)+'|'+date);
+          let value=a?(labels[a.day_type]||String(a.day_type).toUpperCase()):'—';
+          if(a?.start_time&&a?.end_time)value+=' '+String(a.start_time).slice(0,5)+'-'+String(a.end_time).slice(0,5);
+          cells.push(excelCell(value));
+        }
+        rows.push('<Row>'+cells.join('')+'</Row>');
+      }
+      sheets.push('<Worksheet ss:Name="'+xmlEscape(sheetName)+'"><Table>'+rows.join('')+'</Table><WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><FreezePanes/><FrozenNoSplit/><SplitHorizontal>3</SplitHorizontal><TopRowBottomPane>3</TopRowBottomPane><SplitVertical>1</SplitVertical><LeftColumnRightPane>1</LeftColumnRightPane><ActivePane>0</ActivePane></WorksheetOptions></Worksheet>');
+    }
+    const xml='<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Styles><Style ss:ID="Title"><Font ss:Bold="1" ss:Size="14" ss:Color="#123B70"/></Style></Styles>'+sheets.join('')+'</Workbook>';
+    const blob=new Blob(['\ufeff',xml],{type:'application/vnd.ms-excel;charset=utf-8'});
+    const url=URL.createObjectURL(blob);
+    const link=document.createElement('a');
+    link.href=url;
+    link.download='Escalas_por_Setor_'+String(schedule.start_date).slice(0,10)+'_a_'+String(schedule.end_date).slice(0,10)+'.xls';
+    document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+    alert('Arquivo Excel gerado com '+sheets.length+' abas, uma para cada setor/equipe.');
+  }catch(error){alert(error.message||'Não foi possível exportar as escalas.');}
+  finally{if(button){button.disabled=false;button.textContent=oldLabel||'Baixar Excel (.xls)';}}
+}
+
+boot();});
 document.querySelectorAll('.nav').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.page)));
 async function loadBase(){[state.departments,state.employees,state.schedules,state.holidays]=await Promise.all([api('/departments'),api('/employees'),api('/schedules'),api('/holidays')]);}
 async function navigate(page){state.page=page;document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const names={overview:'Visão geral',employees:'Colaboradores',departments:'Setores',schedules:'Escalas',holidays:'Feriados'};$('#page-title').textContent=names[page];const root=$('#page');root.innerHTML='<p class="muted">Carregando...</p>';try{await loadBase();({overview,employees,departments,schedules,holidays}[page])();}catch(e){root.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}}
@@ -35,6 +108,7 @@ async function schedules(){
       </form>
     </div>
     <div class="panel">
+      <div class="export-toolbar"><div><strong>Exportar escalas por setor</strong><small>Um arquivo Excel com uma aba para cada equipe, incluindo horários e folgas.</small></div><button id="export-sector-xls" type="button" class="export-button">Baixar Excel (.xls)</button></div>
       <div class="toolbar schedule-toolbar">
         <label>Escala<select id="schedule-select"><option value="">Selecione um período</option>${state.schedules.map(s=>`<option value="${s.id}" ${String(s.id)===selectedId?'selected':''}>${esc(s.title)} · ${String(s.start_date).slice(0,10)}</option>`).join('')}</select></label>
         <label>Setor<select id="schedule-dept"><option value="">Todos os setores</option>${state.departments.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></label>
@@ -57,6 +131,7 @@ async function schedules(){
   };
   $('#schedule-select').onchange=()=>{state.selectedSchedule=$('#schedule-select').value;renderScheduleGrid();};
   $('#schedule-dept').onchange=renderScheduleGrid;
+  $('#export-sector-xls').onclick=()=>exportScheduleByDepartment($('#schedule-select').value);
   await renderScheduleGrid();
 }
 async function renderScheduleGrid(){
