@@ -80,11 +80,11 @@ async function renderScheduleGrid(){
     const dateLabel=d=>d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
     const weekday=d=>['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][d.getDay()];
     host.innerHTML=`
-      <div class="grid-summary"><span><b>${people.length}</b> colaboradores</span><span><b>${dates.length}</b> dias no período</span><span>Azul: trabalho · Cinza: folga · Laranja: feriado</span></div>
+      <div class="grid-summary"><span><b>${people.length}</b> colaboradores</span><span><b>${dates.length}</b> dias no período</span><span>Trabalho · Folga · Extra · Feriado · Férias · Plantão · Pendente</span></div>
       <div class="table-scroll schedule-grid-scroll"><table class="schedule-matrix"><thead><tr><th class="sticky-name">Colaborador / setor</th>${dates.map(d=>`<th class="${d.getDay()===0||d.getDay()===6?'weekend':''}">${weekday(d)}<br>${dateLabel(d)}</th>`).join('')}</tr></thead><tbody>
       ${people.map(p=>`<tr><th class="sticky-name person-cell"><strong>${esc(p.full_name)}</strong><small>${esc(p.department_name||'Sem setor')}</small></th>${dates.map(d=>{
         const date=d.toISOString().slice(0,10),a=map.get(p.id+'|'+date),value=a?a.day_type:'';
-        return `<td><select class="day-select ${value||'unset'}" data-employee="${p.id}" data-date="${date}" aria-label="${esc(p.full_name)} em ${date}"><option value="" ${!value?'selected':''}>—</option><option value="trabalho" ${value==='trabalho'?'selected':''}>Trabalho</option><option value="folga" ${value==='folga'?'selected':''}>Folga</option><option value="feriado" ${value==='feriado'?'selected':''}>Feriado</option></select></td>`;
+        return `<td><select class="day-select ${value||'unset'}" data-employee="${p.id}" data-date="${date}" aria-label="${esc(p.full_name)} em ${date}"><option value="" ${!value?'selected':''}>—</option><option value="trabalho" ${value==='trabalho'?'selected':''}>Trabalho</option><option value="folga" ${value==='folga'?'selected':''}>Folga</option><option value="feriado" ${value==='feriado'?'selected':''}>Feriado</option><option value="extra" ${value==='extra'?'selected':''}>Extra</option><option value="ferias" ${value==='ferias'?'selected':''}>Férias</option><option value="plantao" ${value==='plantao'?'selected':''}>Plantão</option><option value="pendente" ${value==='pendente'?'selected':''}>Pendente</option></select></td>`;
       }).join('')}</tr>`).join('')}
       </tbody></table></div>
       <div class="schedule-actions"><span class="muted">Escolha “—” em uma célula já preenchida para remover aquela marcação.</span><button id="save-grid">Salvar alterações</button></div>
