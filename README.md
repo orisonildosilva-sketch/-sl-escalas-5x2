@@ -1,29 +1,42 @@
 # SL Escalas 5x2
 
-Sistema web de gestão de escalas 5x2 da Sem Limite Telecom.
+Sistema web de gestão de escalas da Sem Limite Telecom.
 
-## Objetivo
+## O que está implementado
 
-Centralizar equipes, colaboradores, jornadas, folgas, feriados, escalas, trocas de plantão e auditoria.
+- Cadastro de setores e colaboradores com jornada semanal individual.
+- Criação de períodos de escala.
+- Grade diária editável por colaborador e setor.
+- Importação da planilha original de 16/12/2026 a 15/01/2027.
+- Importação de 27 colaboradores únicos, 837 marcações, horários diários, 31 plantões financeiros e feriados.
+- Consolidação do cadastro de Wellington entre Supervisão e Vendas corporativas.
+- Jornada individual de 40h para Amanda/DP e referência de 42h para os demais, conforme a planilha.
+- Comercial com escala própria, fora do rodízio geral.
+- Auditoria de dias trabalhados e horas semanais.
+- Validação de conflitos entre a cobertura proposta e o calendário principal.
+- Registro de observações nos plantões e nas marcações EXTRA.
+
+## Regras operacionais importadas
+
+- Jornada geral de referência: 42h semanais, com 1h de intervalo e distribuição prevista de quatro dias de 8h efetivas e um dia de 10h efetivas.
+- Comercial tem escala própria.
+- 25/12/2026 e 01/01/2027: folga geral dos setores em dia útil, mantendo o plantonista do Financeiro indicado no rodízio.
+- A proposta de cobertura aos domingos e feriados é confrontada com o calendário; divergências são exibidas e precisam de decisão do RH.
+- Horários pendentes permanecem sinalizados; não são inventados pelo sistema.
+
+## Importação
+
+Na tela **Escalas**, use **Importar planilha oficial 5x2**. A importação cria um período em rascunho e não deve ser considerada publicação definitiva antes da conferência do RH.
 
 ## Ambientes
 
-- Desenvolvimento: Railway DEV com PostgreSQL separado.
-- Produção: será criada somente após validação e autorização.
-
-## Regras importantes
-
-- A escala 5x2 deve respeitar a jornada semanal e os intervalos aplicáveis.
-- As folgas das equipes operacionais devem ser alternadas para manter cobertura.
-- O setor Comercial terá programação própria, sem alternância automática de finais de semana.
-- Wellington deve possuir um único cadastro, mesmo atuando em mais de uma frente.
-- Trocas de escala precisam validar cobertura, descanso e limites de jornada antes da aprovação.
-- Feriados devem seguir a regra operacional definida pela empresa e ser validados pelo DP e pela norma coletiva aplicável.
+- Desenvolvimento: Railway DEV.
+- Produção: não configurada nem publicada; depende da validação do usuário e do RH.
 
 ## Segurança
 
-Não inserir dados reais de colaboradores, senhas ou credenciais no repositório de desenvolvimento. Segredos ficam nas variáveis protegidas do ambiente de hospedagem.
+Segredos ficam nas variáveis protegidas do Railway. Não inserir senhas, tokens ou credenciais no repositório.
 
-## Status
+## Validação trabalhista
 
-Repositório conectado. Próxima etapa: adicionar a aplicação e realizar testes no ambiente DEV.
+A auditoria automática é uma ferramenta operacional. A escala precisa ser revisada pelo DP e confrontada com a legislação e a norma coletiva aplicável antes do uso oficial.
