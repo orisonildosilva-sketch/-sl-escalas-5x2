@@ -143,6 +143,52 @@ app.post('/api/schedules/:id/assignments', auth, admin, async (req, res) => {
   await audit(req.user.id, 'upsert', 'shift_assignment', r.rows[0].id, r.rows[0]);
   res.status(201).json(r.rows[0]);
 });
+app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) => {
+  const scheduleId = Number(req.params.id);
+  const items = Array.isArray(req.body.assignments) ? req.body.assignments : [];
+  if (!Number.isInteger(scheduleId) || !items.length || items.length > 2000) {
+    return res.status(400).json({ error: 'Envie uma escala e até 2.000 marcações.' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const schedule = await client.query('SELECT start_date,end_date FROM schedules WHERE id=$1 FOR UPDATE', [scheduleId]);
+    if (!schedule.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Escala não encontrada.' });
+    }
+    const start = String(schedule.rows[0].start_date).slice(0,10);
+    const end = String(schedule.rows[0].end_date).slice(0,10);
+    for (const item of items) {
+      const employeeId = Number(item.employee_id);
+      const date = String(item.work_date || '');
+      const kind = ['trabalho','folga','feriado','remover'].includes(item.day_type) ? item.day_type : null;
+      if (!Number.isInteger(employeeId) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || date < start || date > end || !kind) {
+        throw new Error('Há uma marcação inválida ou fora do período da escala.');
+      }
+      const employee = await client.query('SELECT id FROM employees WHERE id=$1 AND active=true', [employeeId]);
+      if (!employee.rowCount) throw new Error('Um colaborador selecionado não está ativo ou não existe.');
+      if (kind === 'remover') {
+        await client.query('DELETE FROM shift_assignments WHERE schedule_id=$1 AND employee_id=$2 AND work_date=$3', [scheduleId, employeeId, date]);
+      } else {
+        await client.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+          ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET
+            start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,
+            break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes`,
+          [scheduleId, employeeId, date, kind === 'trabalho' ? (item.start_time || '08:00') : null,
+            kind === 'trabalho' ? (item.end_time || '17:00') : null,
+            Number(item.break_minutes ?? 60), kind, item.notes || null]);
+      }
+    }
+    await audit(req.user.id, 'bulk_upsert', 'shift_assignment', scheduleId, { count: items.length });
+    await client.query('COMMIT');
+    res.json({ saved: items.length });
+  } catch (e) {
+    await client.query('ROLLBACK');
+    res.status(400).json({ error: e.message || 'Não foi possível salvar a grade.' });
+  } finally { client.release(); }
+});
 app.post('/api/swaps', auth, admin, async (req, res) => {
   const { schedule_id, requester_employee_id, target_employee_id, requester_date, target_date } = req.body;
   if (!schedule_id || !requester_employee_id || !target_employee_id || !requester_date || !target_date) return res.status(400).json({ error: 'Preencha todos os dados da troca.' });
