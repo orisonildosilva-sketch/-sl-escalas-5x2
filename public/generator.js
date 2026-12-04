@@ -4,8 +4,8 @@
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const parse=s=>new Date(s+'T00:00:00Z');
  const iso=d=>d.toISOString().slice(0,10);
- const br=s=>s?parse(s).toLocaleDateString('pt-BR'):'';
- const monthName=d=>d.toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+ const br=s=>s?parse(s).toLocaleDateString('pt-BR',{timeZone:'UTC'}):'';
+ const monthName=d=>d.toLocaleDateString('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'});
  function buildMonths(start,end){
   const out=[];let cursor=parse(start),last=parse(end);
   while(cursor<=last){const monthEnd=new Date(Date.UTC(cursor.getUTCFullYear(),cursor.getUTCMonth()+1,0));const finish=monthEnd<last?monthEnd:last;out.push({start:iso(cursor),end:iso(finish),title:'Escala '+monthName(cursor)});cursor=new Date(Date.UTC(cursor.getUTCFullYear(),cursor.getUTCMonth()+1,1));}
