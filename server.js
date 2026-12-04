@@ -315,7 +315,7 @@ app.post('/api/schedules/generate', auth, admin, async (req,res)=>{
     previousAssignments=p.rows;
   }
   const generator=require('./lib/schedule-generator');
-  const result=generator.generate({start:start_date,end:end_date,employees:employeesResult.rows,holidays:holidayResult.rows,previousTimes,previousAssignments});
+  const result=generator.generate({start:start_date,end:end_date,employees:employeesResult.rows,holidays:holidayResult.rows,previousTimes,previousAssignments,cycleOrigin:req.body.cycle_origin||start_date});
   if(action!=='create')return res.json({...result,preview:true,notice:'Prévia não salva. Revise os alertas e confirme antes de criar.'});
   if(req.body.confirm!==true)return res.status(400).json({error:'Confirme a criação após revisar a prévia.'});
   if((result.pending.length||result.weeklyExceptions.length||result.warnings.length)&&req.body.accept_warnings!==true)
