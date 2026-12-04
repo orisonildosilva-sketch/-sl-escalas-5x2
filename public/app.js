@@ -25,7 +25,7 @@ async function schedules(){
   const selectedId = state.selectedSchedule || (state.schedules[0] && String(state.schedules[0].id)) || '';
   root.innerHTML=`
     <div class="panel">
-      <div class="section-head"><div><h3>Períodos de escala</h3><p class="muted">Importe a planilha-base completa ou crie um período manualmente.</p></div><button id="import-planilha" type="button">Importar planilha-base 5x2</button></div><p class="muted">Importa o período de 16/12/2026 a 15/01/2027, com os setores, colaboradores, marcações diárias e horários da planilha enviada.</p>
+      <div class="section-head"><div><h3>Períodos de escala</h3><p class="muted">Importe a planilha original revisada ou crie um período manualmente.</p></div><button id="import-planilha" type="button">Importar planilha oficial 5x2</button></div><p class="muted">Importa 27 colaboradores únicos, 837 marcações, horários por dia, 31 plantões financeiros e os feriados do período. Wellington é consolidado em um único cadastro.</p>
       <form id="sch-form" class="form-grid">
         <label>Nome da escala<input name="title" placeholder="Escala dezembro/2026" required></label>
         <label>Início<input name="start_date" type="date" required></label>
@@ -48,7 +48,7 @@ async function schedules(){
       <h3>Períodos cadastrados</h3>
       <div class="table-scroll"><table><thead><tr><th>Nome</th><th>Período</th><th>Jornada</th><th>Colaboradores</th><th>Marcações</th></tr></thead><tbody>${state.schedules.map(s=>`<tr><td>${esc(s.title)}</td><td>${String(s.start_date).slice(0,10)} a ${String(s.end_date).slice(0,10)}</td><td>${s.weekly_hours}h</td><td>${s.employees}</td><td>${s.assignments}</td></tr>`).join('')}</tbody></table></div>
     </div>`;
-  $('#import-planilha').onclick=async()=>{if(!confirm('Importar a planilha-base completa? Serão criados os colaboradores e as marcações do período 16/12/2026 a 15/01/2027.'))return;try{const result=await api('/schedules/import-planilha',{method:'POST',body:JSON.stringify({})});state.selectedSchedule=String(result.schedule.id);await loadBase();alert('Importação concluída: '+result.employees+' colaboradores, '+result.assignments+' marcações e '+(result.finance_plantao||0)+' plantões financeiros.\n\nPENDÊNCIAS PARA CONFERIR COM O RH:\n'+(result.warnings||[]).map((w,i)=>(i+1)+'. '+w).join('\n\n'));schedules();}catch(err){alert(err.message);}};
+  $('#import-planilha').onclick=async()=>{if(!confirm('Importar a planilha original? Serão cadastrados 27 colaboradores únicos, 837 marcações, 31 plantões financeiros e os feriados de 25/12 e 01/01.'))return;try{const result=await api('/schedules/import-planilha',{method:'POST',body:JSON.stringify({})});state.selectedSchedule=String(result.schedule.id);await loadBase();alert('Importação concluída: '+result.employees+' colaboradores, '+result.assignments+' marcações e '+(result.finance_plantao||0)+' plantões financeiros.\n\nPENDÊNCIAS PARA CONFERIR COM O RH:\n'+(result.warnings||[]).map((w,i)=>(i+1)+'. '+w).join('\n\n'));schedules();}catch(err){alert(err.message);}};
   $('#sch-form').onsubmit=async e=>{
     e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
     if(f.end_date<f.start_date){alert('A data final precisa ser igual ou posterior à inicial.');return;}
@@ -67,7 +67,7 @@ async function renderScheduleGrid(){
   if(!schedule){host.innerHTML='<div class="empty">Período não encontrado.</div>';return;}
   host.innerHTML='<p class="muted">Carregando colaboradores e marcações...</p>';
   try{
-    const assignments=await api('/schedules/'+id+'/assignments');
+    const [assignments,validation]=await Promise.all([api('/schedules/'+id+'/assignments'),api('/schedules/'+id+'/validation')]);
     const deptId=$('#schedule-dept').value;
     const people=state.employees.filter(e=>e.active && (!deptId || String(e.department_id)===deptId));
     const dates=[];
@@ -98,6 +98,7 @@ async function renderScheduleGrid(){
       }
     }
     const auditHtml=`<div class="panel weekly-audit"><div class="section-head"><div><h3>Conferência semanal</h3><p class="muted">Horas calculadas a partir dos horários cadastrados, descontando o intervalo.</p></div><span class="pill">${auditRows.length} alerta(s)</span></div>${auditRows.length?`<div class="table-scroll"><table class="audit-table"><thead><tr><th>Colaborador</th><th>Semana</th><th>Dias</th><th>Horas</th><th>Meta</th><th>Conferência</th></tr></thead><tbody>${auditRows.map(x=>`<tr><td><strong>${esc(x.name)}</strong><small>${esc(x.dept)}</small></td><td>${x.week}</td><td>${x.days}</td><td>${x.hours}h</td><td>${x.target}h</td><td class="audit-warning">${esc(x.alert)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="success-text">Nenhum alerta nas semanas completas com horários confirmados.</p>'}</div>`;
+    const validationHtml=`<div class="panel"><div class="section-head"><div><h3>Regras e pendências da planilha</h3><p class="muted">Conferência entre calendário diário, cobertura de domingos/feriados e regras do RH.</p></div><span class="pill">${validation.coverage_conflicts.length} conflito(s) de cobertura</span></div><div class="warning">Escala em rascunho: resolva os conflitos e confirme os horários pendentes antes de publicar.</div><h4>Pontos de atenção</h4><ul>${validation.warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul>${validation.coverage_conflicts.length?`<h4>Conflitos de cobertura</h4><div class="table-scroll"><table><thead><tr><th>Data</th><th>Colaborador</th><th>Área</th><th>Problema</th></tr></thead><tbody>${validation.coverage_conflicts.slice(0,30).map(c=>`<tr><td>${c.date}</td><td>${esc(c.employee)}</td><td>${esc(c.area)}</td><td class="audit-warning">${esc(c.issue)}</td></tr>`).join('')}</tbody></table></div>`:''}<details><summary>Ver rodízio diário do Financeiro (${validation.finance_plantao.length} dias)</summary><div class="table-scroll"><table><thead><tr><th>Data</th><th>Responsável</th><th>Observação</th></tr></thead><tbody>${validation.finance_plantao.map(x=>`<tr><td>${x.date}</td><td>${esc(x.employee)}</td><td>${esc(x.observation)}</td></tr>`).join('')}</tbody></table></div></details></div>`;
     const dateLabel=d=>d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
     const weekday=d=>['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][d.getDay()];
     host.innerHTML=`
@@ -110,6 +111,7 @@ async function renderScheduleGrid(){
       </tbody></table></div>
       <div class="schedule-actions"><span class="muted">Escolha “—” em uma célula já preenchida para remover aquela marcação.</span><button id="save-grid">Salvar alterações</button></div>
       ${auditHtml}
+      ${validationHtml}
     `;
     host.querySelectorAll('.day-select').forEach(sel=>sel.addEventListener('change',()=>{sel.className='day-select '+(sel.value||'unset');}));
     $('#save-grid').onclick=async()=>{
