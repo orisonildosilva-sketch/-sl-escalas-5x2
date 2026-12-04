@@ -320,6 +320,8 @@ app.post('/api/schedules/generate', auth, admin, async (req,res)=>{
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
+    const duplicate=await client.query("SELECT id FROM schedules WHERE start_date=$1 AND end_date=$2 AND status<>'arquivada' LIMIT 1",[start_date,end_date]);
+    if(duplicate.rowCount)throw new Error('Já existe uma escala cadastrada para esse mesmo período. Abra a escala existente ou ajuste as datas.');
     const schedule=await client.query("INSERT INTO schedules(title,start_date,end_date,weekly_hours,created_by,status) VALUES($1,$2,$3,42,$4,'rascunho') RETURNING *",[String(title||'Escala automática '+start_date+' a '+end_date).slice(0,180),start_date,end_date,req.user.id]);
     const sid=schedule.rows[0].id;
     for(const a of result.assignments){
