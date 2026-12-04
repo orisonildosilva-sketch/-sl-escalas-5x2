@@ -293,6 +293,47 @@ app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) =>
     res.status(400).json({ error: e.message || 'Não foi possível salvar a grade.' });
   } finally { client.release(); }
 });
+
+app.post('/api/schedules/generate', auth, admin, async (req,res)=>{
+  const {start_date,end_date,title,action}=req.body||{};
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(start_date||''))||!/^\d{4}-\d{2}-\d{2}$/.test(String(end_date||''))||end_date<start_date)
+    return res.status(400).json({error:'Informe início e fim válidos para a nova escala.'});
+  const span=(Date.parse(end_date+'T00:00:00Z')-Date.parse(start_date+'T00:00:00Z'))/86400000+1;
+  if(span>62)return res.status(400).json({error:'O gerador aceita períodos de até 62 dias por vez.'});
+  const employeesResult=await pool.query("SELECT e.id,e.full_name,e.notes,e.weekly_hours,d.id AS department_id,d.name AS department_name,d.schedule_mode FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.active=true ORDER BY d.name,e.full_name");
+  if(!employeesResult.rowCount)return res.status(400).json({error:'Cadastre ou importe os colaboradores antes de gerar.'});
+  const holidayResult=await pool.query('SELECT holiday_date::text,title FROM holidays WHERE holiday_date BETWEEN $1 AND $2 ORDER BY holiday_date',[start_date,end_date]);
+  const prior=await pool.query("SELECT DISTINCT ON (a.employee_id) a.employee_id,a.start_time::text FROM shift_assignments a JOIN schedules s ON s.id=a.schedule_id WHERE s.end_date < $1 AND a.start_time IS NOT NULL ORDER BY a.employee_id,s.end_date DESC,a.work_date DESC",[start_date]);
+  const previousTimes={};for(const row of prior.rows)previousTimes[String(row.employee_id)]={start:String(row.start_time).slice(0,5)};
+  const previousSchedule=await pool.query("SELECT id,end_date::text FROM schedules WHERE end_date < $1 ORDER BY end_date DESC LIMIT 1",[start_date]);
+  let previousAssignments=[];
+  if(previousSchedule.rowCount){
+    const p=await pool.query("SELECT employee_id,work_date::text,day_type,notes FROM shift_assignments WHERE schedule_id=$1 AND work_date >= ($2::date - INTERVAL '28 days') ORDER BY employee_id,work_date",[previousSchedule.rows[0].id,previousSchedule.rows[0].end_date]);
+    previousAssignments=p.rows;
+  }
+  const generator=require('./lib/schedule-generator');
+  const result=generator.generate({start:start_date,end:end_date,employees:employeesResult.rows,holidays:holidayResult.rows,previousTimes,previousAssignments});
+  if(action!=='create')return res.json({...result,preview:true,notice:'Prévia não salva. Revise os alertas e confirme antes de criar.'});
+  if(req.body.confirm!==true)return res.status(400).json({error:'Confirme a criação após revisar a prévia.'});
+  if((result.pending.length||result.weeklyExceptions.length||result.warnings.length)&&req.body.accept_warnings!==true)
+    return res.status(409).json({error:'Existem pendências. Revise a prévia e confirme explicitamente que aceita criar em rascunho.',...result});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const duplicate=await client.query("SELECT id FROM schedules WHERE start_date=$1 AND end_date=$2 AND status<>'arquivada' LIMIT 1",[start_date,end_date]);
+    if(duplicate.rowCount)throw new Error('Já existe uma escala cadastrada para esse mesmo período. Abra a escala existente ou ajuste as datas.');
+    const schedule=await client.query("INSERT INTO schedules(title,start_date,end_date,weekly_hours,created_by,status) VALUES($1,$2,$3,42,$4,'rascunho') RETURNING *",[String(title||'Escala automática '+start_date+' a '+end_date).slice(0,180),start_date,end_date,req.user.id]);
+    const sid=schedule.rows[0].id;
+    for(const a of result.assignments){
+      await client.query('INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[sid,a.employee_id,a.work_date,a.start_time,a.end_time,a.break_minutes,a.day_type,a.notes]);
+    }
+    await audit(req.user.id,'generate_schedule','schedule',sid,{start_date,end_date,summary:result.summary,warnings:result.warnings.length,pending:result.pending.length,weekly_exceptions:result.weeklyExceptions.length});
+    await client.query('COMMIT');
+    res.status(201).json({created:true,schedule:schedule.rows[0],...result});
+  }catch(e){await client.query('ROLLBACK');res.status(400).json({error:e.message||'Falha ao gravar a escala gerada.'});}
+  finally{client.release();}
+});
+
 app.post('/api/swaps', auth, admin, async (req, res) => {
   const { schedule_id, requester_employee_id, target_employee_id, requester_date, target_date } = req.body;
   if (!schedule_id || !requester_employee_id || !target_employee_id || !requester_date || !target_date) return res.status(400).json({ error: 'Preencha todos os dados da troca.' });
