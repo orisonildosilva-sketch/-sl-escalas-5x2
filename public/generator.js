@@ -3,7 +3,7 @@
  const api=async(path,body)=>{const r=await fetch('/api'+path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Falha ao gerar escala.');return d;};
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const plusDay=s=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10);};
- const nextMonthEnd=s=>{const d=new Date(s+'T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+1);d.setUTCDate(0);return d.toISOString().slice(0,10);};
+ const nextMonthEnd=s=>{const d=new Date(s+'T00:00:00Z'),target=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)),lastDay=new Date(Date.UTC(target.getUTCFullYear(),target.getUTCMonth()+1,0)).getUTCDate(),day=Math.min(d.getUTCDate(),lastDay);target.setUTCDate(day-1);return target.toISOString().slice(0,10);};
  const br=s=>s?new Date(s+'T00:00:00Z').toLocaleDateString('pt-BR'):'';
  async function mount(){
   if(mounting)return;const root=document.querySelector('#page');if(!root||!root.querySelector('#schedule-select')||root.querySelector('#auto-generator'))return;mounting=true;
