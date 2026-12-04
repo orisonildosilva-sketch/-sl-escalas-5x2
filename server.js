@@ -43,6 +43,7 @@ async function init() {
   if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error('Configure JWT_SECRET com pelo menos 32 caracteres.');
   const schema = fs.readFileSync(path.join(__dirname, 'database/schema.sql'), 'utf8');
   await pool.query(schema);
+  await pool.query("ALTER TABLE shift_assignments DROP CONSTRAINT IF EXISTS shift_assignments_day_type_check; ALTER TABLE shift_assignments ADD CONSTRAINT shift_assignments_day_type_check CHECK (day_type IN ('trabalho','folga','feriado','extra','ferias','plantao','pendente'));");
   const defaults = [
     ['Técnica externa','alternada'], ['Suporte','alternada'], ['Comercial','propria'],
     ['N3','alternada'], ['Financeiro','alternada'], ['Vendas corporativas','propria'],
@@ -128,6 +129,57 @@ app.post('/api/schedules', auth, admin, async (req, res) => {
   await audit(req.user.id, 'create', 'schedule', r.rows[0].id, r.rows[0]);
   res.status(201).json(r.rows[0]);
 });
+
+app.post('/api/schedules/import-planilha', auth, admin, async (req, res) => {
+  const model = JSON.parse(fs.readFileSync(path.join(__dirname, 'data/planilha-modelo.json'), 'utf8'));
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const duplicate = await client.query('SELECT id FROM schedules WHERE title=$1 AND start_date=$2 AND end_date=$3', [model.title, model.start, model.end]);
+    if (duplicate.rowCount) throw new Error('Este modelo já foi importado. Selecione a escala existente na lista.');
+    const created = await client.query('INSERT INTO schedules(title,start_date,end_date,weekly_hours,created_by) VALUES($1,$2,$3,$4,$5) RETURNING *', [model.title, model.start, model.end, model.hours, req.user.id]);
+    const scheduleId = created.rows[0].id;
+    const typeMap = { T:'trabalho', F:'folga', E:'extra', H:'feriado', V:'ferias', L:'plantao', P:'pendente' };
+    const timeMap = Object.fromEntries(Object.entries(model.time_codes).map(([time, code]) => [code, time]));
+    let employeesCreated = 0, assignmentsCreated = 0;
+    for (const person of model.employees) {
+      if (person.x.length !== 31 || person.t.length !== 31) throw new Error('Modelo de planilha inválido: quantidade de dias incorreta.');
+      await client.query('INSERT INTO departments(name,schedule_mode) VALUES($1,$2) ON CONFLICT(name) DO NOTHING', [person.d, person.d === 'Comercial' ? 'propria' : 'alternada']);
+      const dept = await client.query('SELECT id FROM departments WHERE name=$1', [person.d]);
+      let employee = await client.query('SELECT id FROM employees WHERE full_name=$1 AND department_id=$2 ORDER BY id LIMIT 1', [person.n, dept.rows[0].id]);
+      if (!employee.rowCount) {
+        employee = await client.query('INSERT INTO employees(full_name,department_id,notes) VALUES($1,$2,$3) RETURNING id', [person.n, dept.rows[0].id, person.note || null]);
+        employeesCreated++;
+      } else if (person.note) {
+        await client.query('UPDATE employees SET notes=COALESCE(notes,$1) WHERE id=$2', [person.note, employee.rows[0].id]);
+      }
+      const employeeId = employee.rows[0].id;
+      for (let i=0; i<31; i++) {
+        const dayType = typeMap[person.x[i]];
+        if (!dayType) throw new Error('Modelo contém código de jornada desconhecido.');
+        const time = timeMap[person.t[i]] || null;
+        const parts = time ? time.split('-') : [null,null];
+        const activeShift = ['trabalho','extra','plantao'].includes(dayType);
+        await client.query('INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes) VALUES($1,$2,($3::date + $4::int),$5,$6,60,$7,$8) ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes', [scheduleId, employeeId, model.start, i, activeShift ? parts[0] : null, activeShift ? parts[1] : null, dayType, person.note || null]);
+        assignmentsCreated++;
+      }
+    }
+    for (const duty of (model.finance_plantao || [])) {
+      const person = await client.query("SELECT e.id FROM employees e JOIN departments d ON d.id=e.department_id WHERE d.name='Financeiro' AND e.full_name=$1 ORDER BY e.id LIMIT 1", [duty.employee]);
+      if (person.rowCount) {
+        const note = 'PLANTÃO FINANCEIRO — ' + duty.employee + ': ' + duty.observation;
+        await client.query("UPDATE shift_assignments SET notes=concat_ws(' | ', NULLIF(notes,''), $4) WHERE schedule_id=$1 AND employee_id=$2 AND work_date=$3", [scheduleId, person.rows[0].id, duty.date, note]);
+      }
+    }
+    await audit(req.user.id, 'import_planilha_modelo', 'schedule', scheduleId, { employees: model.employees.length, assignments: assignmentsCreated, finance_plantao: (model.finance_plantao || []).length, source: 'planilha 5x2 42h' });
+    await client.query('COMMIT');
+    res.status(201).json({ schedule: created.rows[0], employees: model.employees.length, created: employeesCreated, assignments: assignmentsCreated, finance_plantao: (model.finance_plantao || []).length, warnings: model.warnings || [] });
+  } catch (e) {
+    await client.query('ROLLBACK');
+    res.status(400).json({ error: e.message || 'Não foi possível importar a planilha.' });
+  } finally { client.release(); }
+});
+
 app.get('/api/schedules/:id/assignments', auth, async (req, res) => {
   const r = await pool.query('SELECT a.*, e.full_name, d.name AS department_name FROM shift_assignments a JOIN employees e ON e.id=a.employee_id LEFT JOIN departments d ON d.id=e.department_id WHERE a.schedule_id=$1 ORDER BY a.work_date,e.full_name', [req.params.id]);
   res.json(r.rows);
@@ -135,7 +187,7 @@ app.get('/api/schedules/:id/assignments', auth, async (req, res) => {
 app.post('/api/schedules/:id/assignments', auth, admin, async (req, res) => {
   const { employee_id, work_date, day_type } = req.body;
   if (!employee_id || !work_date) return res.status(400).json({ error: 'Informe colaborador e data.' });
-  const kind = ['trabalho','folga','feriado'].includes(day_type) ? day_type : 'trabalho';
+  const kind = ['trabalho','folga','feriado','extra','ferias','plantao','pendente'].includes(day_type) ? day_type : 'trabalho';
   const r = await pool.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8)
     ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes RETURNING *`,
@@ -162,7 +214,7 @@ app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) =>
     for (const item of items) {
       const employeeId = Number(item.employee_id);
       const date = String(item.work_date || '');
-      const kind = ['trabalho','folga','feriado','remover'].includes(item.day_type) ? item.day_type : null;
+      const kind = ['trabalho','folga','feriado','extra','ferias','plantao','pendente','remover'].includes(item.day_type) ? item.day_type : null;
       if (!Number.isInteger(employeeId) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || date < start || date > end || !kind) {
         throw new Error('Há uma marcação inválida ou fora do período da escala.');
       }
@@ -176,8 +228,8 @@ app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) =>
           ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET
             start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,
             break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes`,
-          [scheduleId, employeeId, date, kind === 'trabalho' ? (item.start_time || '08:00') : null,
-            kind === 'trabalho' ? (item.end_time || '17:00') : null,
+          [scheduleId, employeeId, date, ['trabalho','extra','plantao'].includes(kind) ? (item.start_time || '08:00') : null,
+            ['trabalho','extra','plantao'].includes(kind) ? (item.end_time || '17:00') : null,
             Number(item.break_minutes ?? 60), kind, item.notes || null]);
       }
     }

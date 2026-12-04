@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS shift_assignments (
   start_time TIME,
   end_time TIME,
   break_minutes INTEGER NOT NULL DEFAULT 60 CHECK (break_minutes >= 0),
-  day_type TEXT NOT NULL DEFAULT 'trabalho' CHECK (day_type IN ('trabalho','folga','feriado')),
+  day_type TEXT NOT NULL DEFAULT 'trabalho' CHECK (day_type IN ('trabalho','folga','feriado','extra','ferias','plantao','pendente')),
   notes TEXT,
   UNIQUE (schedule_id, employee_id, work_date)
 );
