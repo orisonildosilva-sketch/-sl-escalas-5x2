@@ -10,9 +10,11 @@ Sistema web de gestão de escalas da Sem Limite Telecom.
 - Importação da planilha original de 16/12/2026 a 15/01/2027.
 - Importação de 27 colaboradores únicos, 837 marcações, horários diários, 31 plantões financeiros e feriados.
 - Consolidação do cadastro de Wellington entre Supervisão e Vendas corporativas.
-- Jornada individual de 40h para Amanda/DP e referência de 42h para os demais, conforme a planilha.
+- Jornada individual preservada no cadastro; referência de até 42h de 16/12/2026 a 15/12/2027 e até 40h a partir de 16/12/2027, sem sobrescrever jornadas contratuais menores.
 - Comercial com escala própria, fora do rodízio geral.
-- Gerador automático 5x2 com prévia, distribuição escalonada de folgas e confirmação em rascunho.
+- Gerador automático de calendário mensal de 16/12/2026 a 31/12/2027, com prévia consolidada dos 13 meses e confirmação em rascunho.
+- Dois modelos de ciclo por colaborador: alternado por equipe (inícios escalonados) e individual (data de início cadastrada no perfil).
+- Continuidade do ciclo na virada do mês, usando uma data-base global; os períodos mensais não reiniciam a contagem.
 - Rodízio diário do Financeiro, feriados em folga (com um plantonista) e jornadas de 40h/42h.
 - Auditoria de dias trabalhados e horas semanais.
 - Validação de conflitos entre a cobertura proposta e o calendário principal.
@@ -28,7 +30,7 @@ Sistema web de gestão de escalas da Sem Limite Telecom.
 
 ## Geração automática
 
-Na tela **Escalas**, o gerador sugere o próximo período a partir do último fim de escala. Ele distribui pares fixos de folga por colaborador, escalonados dentro de cada equipe para manter cobertura. Usa os últimos dias da escala anterior para escolher a melhor transição e sinaliza qualquer sequência acima de cinco dias. Comercial permanece em escala própria e não recebe domingos automaticamente; equipes de Iguatu ficam sem domingo regular. Aplica 8h efetivas por dia para jornadas de 40h e 4 dias de 8h + 1 dia de 10h para jornadas de 42h quando a semana completa tem cinco dias de trabalho. O Financeiro recebe um plantonista por dia em uma anotação separada da jornada normal; se cair em dia de folga, o sistema sinaliza para o RH definir compensação. Em feriados, os demais ficam de folga e o horário do plantão fica pendente para definição do RH. Horários sem confirmação (equipe externa de Iguatu e casos anotados no cadastro) não são inventados.
+Na tela **Escalas**, o gerador monta os períodos mensais entre 16/12/2026 e 31/12/2027. A prévia percorre os meses em sequência, mas mantém o ciclo ancorado na data-base global, para que a virada do mês não reinicie a contagem. No modelo alternado, os inícios são distribuídos entre os colaboradores da equipe; no modelo individual, o ciclo depende da data informada no cadastro. Se a data individual estiver ausente, o sistema marca a jornada como pendente. Comercial e equipes com escala própria permanecem fora da alternância geral. O Financeiro recebe um plantonista por dia em anotação separada; feriados e horários sem confirmação continuam sinalizados. O sistema audita semanas completas, sequências de trabalho e repousos, mas não substitui a validação do DP.
 
 A geração primeiro mostra uma prévia e as exceções semanais. Só grava após confirmação explícita, sempre como **rascunho**. Feriados precisam estar cadastrados na aba **Feriados**; não há importação automática de feriados municipais/estaduais.
 
