@@ -20,6 +20,88 @@ async function navigate(page){state.page=page;document.querySelectorAll('.nav').
 function overview(){ $('#page').innerHTML=`<div class="cards"><div class="metric"><small>Setores cadastrados</small><strong>${state.departments.length}</strong></div><div class="metric"><small>Colaboradores</small><strong>${state.employees.filter(x=>x.active).length}</strong></div><div class="metric"><small>Escalas criadas</small><strong>${state.schedules.length}</strong></div><div class="metric"><small>Feriados cadastrados</small><strong>${state.holidays.length}</strong></div></div><div class="panel"><h3>Orientações do ambiente DEV</h3><p class="muted">Use dados fictícios durante os testes. A escala 5x2 e a jornada semanal precisam ser validadas pelo DP conforme legislação e norma coletiva antes do uso operacional.</p><div class="warning">A geração automática de folgas alternadas e a aprovação inteligente de trocas ainda não estão habilitadas nesta versão inicial.</div></div>`;}
 function departments(){ $('#page').innerHTML=`<div class="panel"><h3>Novo setor</h3><form id="dept-form" class="form-grid"><label>Nome do setor<input name="name" required></label><label>Modelo<select name="schedule_mode"><option value="alternada">Folgas alternadas</option><option value="propria">Escala própria</option></select></label><button>Adicionar setor</button></form></div><div class="panel"><h3>Setores</h3><table><thead><tr><th>Setor</th><th>Modelo</th><th>Colaboradores ativos</th></tr></thead><tbody>${state.departments.map(d=>`<tr><td>${esc(d.name)}</td><td><span class="pill">${d.schedule_mode==='propria'?'Própria':'Alternada'}</span></td><td>${d.employee_count}</td></tr>`).join('')}</tbody></table></div>`;$('#dept-form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api('/departments',{method:'POST',body:JSON.stringify(Object.fromEntries(f))});navigate('departments');}catch(x){alert(x.message);}};}
 function employees(){ $('#page').innerHTML=`<div class="panel"><h3>Novo colaborador</h3><form id="emp-form" class="form-grid"><label>Nome completo<input name="full_name" required></label><label>Setor<select name="department_id"><option value="">Sem setor</option>${state.departments.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></label><button>Cadastrar</button></form></div><div class="panel"><h3>Colaboradores</h3><table><thead><tr><th>Nome</th><th>Setor</th><th>Situação</th></tr></thead><tbody>${state.employees.map(e=>`<tr><td>${esc(e.full_name)}</td><td>${esc(e.department_name||'—')}</td><td>${e.active?'<span class="pill">Ativo</span>':'Inativo'}</td></tr>`).join('')}</tbody></table>${state.employees.length?'':'<div class="empty">Nenhum colaborador cadastrado.</div>'}</div>`;$('#emp-form').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.department_id=f.department_id||null;try{await api('/employees',{method:'POST',body:JSON.stringify(f)});navigate('employees');}catch(x){alert(x.message);}};}
-function schedules(){ $('#page').innerHTML=`<div class="panel"><h3>Criar período de escala</h3><form id="sch-form" class="form-grid"><label>Nome da escala<input name="title" placeholder="Escala dezembro/2026" required></label><label>Início<input name="start_date" type="date" required></label><label>Fim<input name="end_date" type="date" required></label><label>Jornada semanal (h)<input name="weekly_hours" type="number" value="42" min="1" max="60"></label><button>Criar escala</button></form></div><div class="panel"><h3>Escalas cadastradas</h3><table><thead><tr><th>Nome</th><th>Período</th><th>Jornada</th><th>Status</th><th>Equipe</th></tr></thead><tbody>${state.schedules.map(s=>`<tr><td>${esc(s.title)}</td><td>${String(s.start_date).slice(0,10)} a ${String(s.end_date).slice(0,10)}</td><td>${s.weekly_hours}h</td><td><span class="pill">${esc(s.status)}</span></td><td>${s.employees}</td></tr>`).join('')}</tbody></table>${state.schedules.length?'':'<div class="empty">Nenhuma escala criada.</div>'}</div>`;$('#sch-form').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));try{await api('/schedules',{method:'POST',body:JSON.stringify(f)});navigate('schedules');}catch(x){alert(x.message);}};}
+async function schedules(){
+  const root=$('#page');
+  const selectedId = state.selectedSchedule || (state.schedules[0] && String(state.schedules[0].id)) || '';
+  root.innerHTML=`
+    <div class="panel">
+      <div class="section-head"><div><h3>Períodos de escala</h3><p class="muted">Crie um período e depois monte a grade diária por colaborador.</p></div></div>
+      <form id="sch-form" class="form-grid">
+        <label>Nome da escala<input name="title" placeholder="Escala dezembro/2026" required></label>
+        <label>Início<input name="start_date" type="date" required></label>
+        <label>Fim<input name="end_date" type="date" required></label>
+        <label>Jornada semanal (h)<input name="weekly_hours" type="number" value="42" min="1" max="60"></label>
+        <button>Criar período</button>
+      </form>
+    </div>
+    <div class="panel">
+      <div class="toolbar schedule-toolbar">
+        <label>Escala<select id="schedule-select"><option value="">Selecione um período</option>${state.schedules.map(s=>`<option value="${s.id}" ${String(s.id)===selectedId?'selected':''}>${esc(s.title)} · ${String(s.start_date).slice(0,10)}</option>`).join('')}</select></label>
+        <label>Setor<select id="schedule-dept"><option value="">Todos os setores</option>${state.departments.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></label>
+        <label>Entrada padrão<input id="default-start" type="time" value="08:00"></label>
+        <label>Saída padrão<input id="default-end" type="time" value="17:00"></label>
+        <label>Intervalo (min)<input id="default-break" type="number" min="0" max="240" value="60"></label>
+      </div>
+      <div id="schedule-grid"><div class="empty">Selecione ou crie um período para montar a escala.</div></div>
+    </div>
+    <div class="panel">
+      <h3>Períodos cadastrados</h3>
+      <div class="table-scroll"><table><thead><tr><th>Nome</th><th>Período</th><th>Jornada</th><th>Colaboradores</th><th>Marcações</th></tr></thead><tbody>${state.schedules.map(s=>`<tr><td>${esc(s.title)}</td><td>${String(s.start_date).slice(0,10)} a ${String(s.end_date).slice(0,10)}</td><td>${s.weekly_hours}h</td><td>${s.employees}</td><td>${s.assignments}</td></tr>`).join('')}</tbody></table></div>
+    </div>`;
+  $('#sch-form').onsubmit=async e=>{
+    e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+    if(f.end_date<f.start_date){alert('A data final precisa ser igual ou posterior à inicial.');return;}
+    try{const created=await api('/schedules',{method:'POST',body:JSON.stringify(f)});state.selectedSchedule=String(created.id);await loadBase();schedules();}
+    catch(x){alert(x.message);}
+  };
+  $('#schedule-select').onchange=()=>{state.selectedSchedule=$('#schedule-select').value;renderScheduleGrid();};
+  $('#schedule-dept').onchange=renderScheduleGrid;
+  await renderScheduleGrid();
+}
+async function renderScheduleGrid(){
+  const host=$('#schedule-grid');if(!host)return;
+  const id=$('#schedule-select').value;
+  if(!id){host.innerHTML='<div class="empty">Selecione ou crie um período para montar a escala.</div>';return;}
+  const schedule=state.schedules.find(s=>String(s.id)===String(id));
+  if(!schedule){host.innerHTML='<div class="empty">Período não encontrado.</div>';return;}
+  host.innerHTML='<p class="muted">Carregando colaboradores e marcações...</p>';
+  try{
+    const assignments=await api('/schedules/'+id+'/assignments');
+    const deptId=$('#schedule-dept').value;
+    const people=state.employees.filter(e=>e.active && (!deptId || String(e.department_id)===deptId));
+    const dates=[];
+    const from=new Date(String(schedule.start_date).slice(0,10)+'T12:00:00');
+    const to=new Date(String(schedule.end_date).slice(0,10)+'T12:00:00');
+    for(let d=new Date(from);d<=to;d.setDate(d.getDate()+1))dates.push(new Date(d));
+    if(dates.length>62){host.innerHTML='<div class="warning">Este editor mostra até 62 dias por vez. Divida o período em escalas menores para facilitar a conferência.</div>';return;}
+    if(!people.length){host.innerHTML='<div class="empty">Não há colaboradores ativos neste filtro. Cadastre ou ative colaboradores primeiro.</div>';return;}
+    const map=new Map(assignments.map(a=>[a.employee_id+'|'+String(a.work_date).slice(0,10),a]));
+    const dateLabel=d=>d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+    const weekday=d=>['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][d.getDay()];
+    host.innerHTML=`
+      <div class="grid-summary"><span><b>${people.length}</b> colaboradores</span><span><b>${dates.length}</b> dias no período</span><span>Azul: trabalho · Cinza: folga · Laranja: feriado</span></div>
+      <div class="table-scroll schedule-grid-scroll"><table class="schedule-matrix"><thead><tr><th class="sticky-name">Colaborador / setor</th>${dates.map(d=>`<th class="${d.getDay()===0||d.getDay()===6?'weekend':''}">${weekday(d)}<br>${dateLabel(d)}</th>`).join('')}</tr></thead><tbody>
+      ${people.map(p=>`<tr><th class="sticky-name person-cell"><strong>${esc(p.full_name)}</strong><small>${esc(p.department_name||'Sem setor')}</small></th>${dates.map(d=>{
+        const date=d.toISOString().slice(0,10),a=map.get(p.id+'|'+date),value=a?a.day_type:'';
+        return `<td><select class="day-select ${value||'unset'}" data-employee="${p.id}" data-date="${date}" aria-label="${esc(p.full_name)} em ${date}"><option value="" ${!value?'selected':''}>—</option><option value="trabalho" ${value==='trabalho'?'selected':''}>Trabalho</option><option value="folga" ${value==='folga'?'selected':''}>Folga</option><option value="feriado" ${value==='feriado'?'selected':''}>Feriado</option></select></td>`;
+      }).join('')}</tr>`).join('')}
+      </tbody></table></div>
+      <div class="schedule-actions"><span class="muted">As células vazias não geram marcação. Use “Limpar” para remover uma marcação existente.</span><button id="save-grid">Salvar alterações</button></div>
+    `;
+    host.querySelectorAll('.day-select').forEach(sel=>sel.addEventListener('change',()=>{sel.className='day-select '+(sel.value||'unset');}));
+    $('#save-grid').onclick=async()=>{
+      const changed=Array.from(host.querySelectorAll('.day-select')).filter(s=>s.dataset.initial!==s.value);
+      const all=Array.from(host.querySelectorAll('.day-select'));
+      const payload=all.filter(s=>s.value).map(s=>({employee_id:Number(s.dataset.employee),work_date:s.dataset.date,day_type:s.value,start_time:$('#default-start').value||'08:00',end_time:$('#default-end').value||'17:00',break_minutes:Number($('#default-break').value||60)}));
+      const cleared=assignments.filter(a=>people.some(p=>String(p.id)===String(a.employee_id)) && dates.some(d=>d.toISOString().slice(0,10)===String(a.work_date).slice(0,10)) && !payload.some(x=>x.employee_id===a.employee_id&&x.work_date===String(a.work_date).slice(0,10)));
+      cleared.forEach(a=>payload.push({employee_id:a.employee_id,work_date:String(a.work_date).slice(0,10),day_type:'remover'}));
+      if(!payload.length){alert('Não há marcações para salvar.');return;}
+      try{const result=await api('/schedules/'+id+'/assignments/bulk',{method:'POST',body:JSON.stringify({assignments:payload})});alert(result.saved+' marcações processadas com sucesso.');await loadBase();await renderScheduleGrid();}
+      catch(err){alert(err.message);}
+    };
+    host.querySelectorAll('.day-select').forEach(sel=>{const a=map.get(sel.dataset.employee+'|'+sel.dataset.date);sel.dataset.initial=a?a.day_type:'';});
+  }catch(e){host.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}
+}
+
 function holidays(){ $('#page').innerHTML=`<div class="panel"><h3>Cadastrar feriado</h3><form id="hol-form" class="form-grid"><label>Data<input name="holiday_date" type="date" required></label><label>Descrição<input name="title" required placeholder="Feriado municipal"></label><button>Salvar feriado</button></form></div><div class="panel"><h3>Feriados</h3><table><thead><tr><th>Data</th><th>Descrição</th></tr></thead><tbody>${state.holidays.map(h=>`<tr><td>${String(h.holiday_date).slice(0,10)}</td><td>${esc(h.title)}</td></tr>`).join('')}</tbody></table>${state.holidays.length?'':'<div class="empty">Nenhum feriado cadastrado.</div>'}</div>`;$('#hol-form').onsubmit=async e=>{e.preventDefault();try{await api('/holidays',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});navigate('holidays');}catch(x){alert(x.message);}};}
 boot();
