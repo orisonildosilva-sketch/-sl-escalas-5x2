@@ -43,6 +43,7 @@ async function init() {
   if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error('Configure JWT_SECRET com pelo menos 32 caracteres.');
   const schema = fs.readFileSync(path.join(__dirname, 'database/schema.sql'), 'utf8');
   await pool.query(schema);
+  await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekly_hours NUMERIC(5,2)');
   await pool.query("ALTER TABLE shift_assignments DROP CONSTRAINT IF EXISTS shift_assignments_day_type_check; ALTER TABLE shift_assignments ADD CONSTRAINT shift_assignments_day_type_check CHECK (day_type IN ('trabalho','folga','feriado','extra','ferias','plantao','pendente'));");
   const defaults = [
     ['Técnica externa','alternada'], ['Suporte','alternada'], ['Comercial','propria'],
@@ -97,13 +98,13 @@ app.post('/api/employees', auth, admin, async (req, res) => {
   const name = String(req.body.full_name || '').trim();
   const departmentId = req.body.department_id || null;
   if (!name) return res.status(400).json({ error: 'Informe o nome do colaborador.' });
-  const r = await pool.query('INSERT INTO employees(full_name,department_id,notes) VALUES($1,$2,$3) RETURNING *', [name, departmentId, req.body.notes || null]);
+  const r = await pool.query('INSERT INTO employees(full_name,department_id,notes,weekly_hours) VALUES($1,$2,$3,$4) RETURNING *', [name, departmentId, req.body.notes || null, req.body.weekly_hours || null]);
   await audit(req.user.id, 'create', 'employee', r.rows[0].id, { full_name: name, department_id: departmentId });
   res.status(201).json(r.rows[0]);
 });
 app.patch('/api/employees/:id', auth, admin, async (req, res) => {
-  const r = await pool.query('UPDATE employees SET full_name=COALESCE($1,full_name), department_id=COALESCE($2,department_id), active=COALESCE($3,active), notes=COALESCE($4,notes) WHERE id=$5 RETURNING *',
-    [req.body.full_name || null, req.body.department_id ?? null, req.body.active ?? null, req.body.notes ?? null, req.params.id]);
+  const r = await pool.query('UPDATE employees SET full_name=COALESCE($1,full_name), department_id=COALESCE($2,department_id), active=COALESCE($3,active), notes=COALESCE($4,notes), weekly_hours=COALESCE($5,weekly_hours) WHERE id=$6 RETURNING *',
+    [req.body.full_name || null, req.body.department_id ?? null, req.body.active ?? null, req.body.notes ?? null, req.body.weekly_hours ?? null, req.params.id]);
   if (!r.rowCount) return res.status(404).json({ error: 'Colaborador não encontrado.' });
   await audit(req.user.id, 'update', 'employee', req.params.id, req.body);
   res.json(r.rows[0]);
@@ -139,7 +140,8 @@ app.post('/api/schedules/import-planilha', auth, admin, async (req, res) => {
     if (duplicate.rowCount) throw new Error('Este modelo já foi importado. Selecione a escala existente na lista.');
     const created = await client.query('INSERT INTO schedules(title,start_date,end_date,weekly_hours,created_by) VALUES($1,$2,$3,$4,$5) RETURNING *', [model.title, model.start, model.end, model.hours, req.user.id]);
     const scheduleId = created.rows[0].id;
-    const typeMap = { T:'trabalho', F:'folga', E:'extra', H:'feriado', V:'ferias', L:'plantao', P:'pendente' };
+    for (const holiday of (model.holidays || [])) await client.query('INSERT INTO holidays(holiday_date,title) VALUES($1,$2) ON CONFLICT(holiday_date) DO UPDATE SET title=EXCLUDED.title', [holiday.date, holiday.title]);
+    const typeMap = { T:'trabalho', F:'folga', X:'extra', E:'extra', H:'feriado', V:'ferias', L:'plantao', P:'pendente' };
     const timeMap = Object.fromEntries(Object.entries(model.time_codes).map(([time, code]) => [code, time]));
     let employeesCreated = 0, assignmentsCreated = 0;
     for (const person of model.employees) {
@@ -148,10 +150,10 @@ app.post('/api/schedules/import-planilha', auth, admin, async (req, res) => {
       const dept = await client.query('SELECT id FROM departments WHERE name=$1', [person.d]);
       let employee = await client.query('SELECT id FROM employees WHERE full_name=$1 AND department_id=$2 ORDER BY id LIMIT 1', [person.n, dept.rows[0].id]);
       if (!employee.rowCount) {
-        employee = await client.query('INSERT INTO employees(full_name,department_id,notes) VALUES($1,$2,$3) RETURNING id', [person.n, dept.rows[0].id, person.note || null]);
+        employee = await client.query('INSERT INTO employees(full_name,department_id,notes,weekly_hours) VALUES($1,$2,$3,$4) RETURNING id', [person.n, dept.rows[0].id, person.note || null, person.weekly_hours || model.hours]);
         employeesCreated++;
       } else if (person.note) {
-        await client.query('UPDATE employees SET notes=COALESCE(notes,$1) WHERE id=$2', [person.note, employee.rows[0].id]);
+        await client.query('UPDATE employees SET notes=COALESCE(notes,$1), weekly_hours=COALESCE(weekly_hours,$2) WHERE id=$3', [person.note || null, person.weekly_hours || model.hours, employee.rows[0].id]);
       }
       const employeeId = employee.rows[0].id;
       for (let i=0; i<31; i++) {

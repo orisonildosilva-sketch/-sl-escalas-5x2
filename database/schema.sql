@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS employees (
   department_id BIGINT REFERENCES departments(id) ON DELETE SET NULL,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   notes TEXT,
+  weekly_hours NUMERIC(5,2),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
