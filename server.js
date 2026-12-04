@@ -305,8 +305,14 @@ app.post('/api/schedules/generate', auth, admin, async (req,res)=>{
   const holidayResult=await pool.query('SELECT holiday_date::text,title FROM holidays WHERE holiday_date BETWEEN $1 AND $2 ORDER BY holiday_date',[start_date,end_date]);
   const prior=await pool.query("SELECT DISTINCT ON (a.employee_id) a.employee_id,a.start_time::text FROM shift_assignments a JOIN schedules s ON s.id=a.schedule_id WHERE s.end_date < $1 AND a.start_time IS NOT NULL ORDER BY a.employee_id,s.end_date DESC,a.work_date DESC",[start_date]);
   const previousTimes={};for(const row of prior.rows)previousTimes[String(row.employee_id)]={start:String(row.start_time).slice(0,5)};
+  const previousSchedule=await pool.query("SELECT id,end_date::text FROM schedules WHERE end_date < $1 ORDER BY end_date DESC LIMIT 1",[start_date]);
+  let previousAssignments=[];
+  if(previousSchedule.rowCount){
+    const p=await pool.query("SELECT employee_id,work_date::text,day_type,notes FROM shift_assignments WHERE schedule_id=$1 AND work_date >= ($2::date - INTERVAL '28 days') ORDER BY employee_id,work_date",[previousSchedule.rows[0].id,previousSchedule.rows[0].end_date]);
+    previousAssignments=p.rows;
+  }
   const generator=require('./lib/schedule-generator');
-  const result=generator.generate({start:start_date,end:end_date,employees:employeesResult.rows,holidays:holidayResult.rows,previousTimes});
+  const result=generator.generate({start:start_date,end:end_date,employees:employeesResult.rows,holidays:holidayResult.rows,previousTimes,previousAssignments});
   if(action!=='create')return res.json({...result,preview:true,notice:'Prévia não salva. Revise os alertas e confirme antes de criar.'});
   if(req.body.confirm!==true)return res.status(400).json({error:'Confirme a criação após revisar a prévia.'});
   if((result.pending.length||result.weeklyExceptions.length||result.warnings.length)&&req.body.accept_warnings!==true)
