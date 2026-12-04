@@ -1,12 +1,12 @@
 (() => {
- let busy=false;
+ let busy=false,mounting=false;
  const api=async(path,body)=>{const r=await fetch('/api'+path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Falha ao gerar escala.');return d;};
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const plusDay=s=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10);};
  const nextMonthEnd=s=>{const d=new Date(s+'T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+1);d.setUTCDate(0);return d.toISOString().slice(0,10);};
  const br=s=>s?new Date(s+'T00:00:00Z').toLocaleDateString('pt-BR'):'';
  async function mount(){
-  const root=document.querySelector('#page');if(!root||!root.querySelector('#schedule-select')||root.querySelector('#auto-generator'))return;
+  if(mounting)return;const root=document.querySelector('#page');if(!root||!root.querySelector('#schedule-select')||root.querySelector('#auto-generator'))return;mounting=true;
   const schedules=await fetch('/api/schedules',{credentials:'same-origin'}).then(r=>r.json()).catch(()=>[]);
   const latest=[...schedules].sort((a,b)=>String(b.end_date).localeCompare(String(a.end_date)))[0];
   const start=latest?plusDay(String(latest.end_date).slice(0,10)):new Date().toISOString().slice(0,10),end=nextMonthEnd(start);
@@ -15,7 +15,7 @@
    '<form id="auto-form" class="form-grid"><label>Nome da escala<input name="title" value="Escala automática '+br(start)+' a '+br(end)+'" required></label>'+
    '<label>Data inicial<input name="start_date" type="date" value="'+start+'" required></label><label>Data final<input name="end_date" type="date" value="'+end+'" required></label>'+
    '<button type="submit" id="auto-preview">Gerar prévia</button></form><div id="auto-result" class="auto-result"></div>';
-  root.insertBefore(panel,root.firstElementChild);
+  root.insertBefore(panel,root.firstElementChild);mounting=false;
   panel.querySelector('#auto-form').addEventListener('submit',async e=>{
    e.preventDefault();if(busy)return;busy=true;const form=Object.fromEntries(new FormData(e.target)),out=panel.querySelector('#auto-result');
    out.innerHTML='<p class="muted">Calculando folgas, jornadas e rodízio do Financeiro…</p>';
