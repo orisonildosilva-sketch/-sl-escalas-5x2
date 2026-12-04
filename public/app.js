@@ -25,7 +25,7 @@ async function schedules(){
   const selectedId = state.selectedSchedule || (state.schedules[0] && String(state.schedules[0].id)) || '';
   root.innerHTML=`
     <div class="panel">
-      <div class="section-head"><div><h3>Períodos de escala</h3><p class="muted">Crie um período e depois monte a grade diária por colaborador.</p></div></div>
+      <div class="section-head"><div><h3>Períodos de escala</h3><p class="muted">Importe a planilha-base completa ou crie um período manualmente.</p></div><button id="import-planilha" type="button">Importar planilha-base 5x2</button></div><p class="muted">Importa o período de 16/12/2026 a 15/01/2027, com os setores, colaboradores, marcações diárias e horários da planilha enviada.</p>
       <form id="sch-form" class="form-grid">
         <label>Nome da escala<input name="title" placeholder="Escala dezembro/2026" required></label>
         <label>Início<input name="start_date" type="date" required></label>
@@ -48,6 +48,7 @@ async function schedules(){
       <h3>Períodos cadastrados</h3>
       <div class="table-scroll"><table><thead><tr><th>Nome</th><th>Período</th><th>Jornada</th><th>Colaboradores</th><th>Marcações</th></tr></thead><tbody>${state.schedules.map(s=>`<tr><td>${esc(s.title)}</td><td>${String(s.start_date).slice(0,10)} a ${String(s.end_date).slice(0,10)}</td><td>${s.weekly_hours}h</td><td>${s.employees}</td><td>${s.assignments}</td></tr>`).join('')}</tbody></table></div>
     </div>`;
+  $('#import-planilha').onclick=async()=>{if(!confirm('Importar a planilha-base completa? Serão criados os colaboradores e as marcações do período 16/12/2026 a 15/01/2027.'))return;try{const result=await api('/schedules/import-planilha',{method:'POST',body:JSON.stringify({})});state.selectedSchedule=String(result.schedule.id);await loadBase();alert('Importação concluída: '+result.employees+' colaboradores e '+result.assignments+' marcações.');schedules();}catch(err){alert(err.message);}};
   $('#sch-form').onsubmit=async e=>{
     e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
     if(f.end_date<f.start_date){alert('A data final precisa ser igual ou posterior à inicial.');return;}
@@ -92,7 +93,7 @@ async function renderScheduleGrid(){
     $('#save-grid').onclick=async()=>{
       const changed=Array.from(host.querySelectorAll('.day-select')).filter(s=>s.dataset.initial!==s.value);
       const all=Array.from(host.querySelectorAll('.day-select'));
-      const payload=all.filter(s=>s.value).map(s=>({employee_id:Number(s.dataset.employee),work_date:s.dataset.date,day_type:s.value,start_time:$('#default-start').value||'08:00',end_time:$('#default-end').value||'17:00',break_minutes:Number($('#default-break').value||60)}));
+      const payload=all.filter(s=>s.value).map(s=>{const old=map.get(s.dataset.employee+'|'+s.dataset.date);const changed=s.dataset.initial!==s.value;return {employee_id:Number(s.dataset.employee),work_date:s.dataset.date,day_type:s.value,start_time:changed?($('#default-start').value||'08:00'):(old?.start_time||$('#default-start').value||'08:00'),end_time:changed?($('#default-end').value||'17:00'):(old?.end_time||$('#default-end').value||'17:00'),break_minutes:old?.break_minutes??Number($('#default-break').value||60)};});
       const cleared=assignments.filter(a=>people.some(p=>String(p.id)===String(a.employee_id)) && dates.some(d=>d.toISOString().slice(0,10)===String(a.work_date).slice(0,10)) && !payload.some(x=>x.employee_id===a.employee_id&&x.work_date===String(a.work_date).slice(0,10)));
       cleared.forEach(a=>payload.push({employee_id:a.employee_id,work_date:String(a.work_date).slice(0,10),day_type:'remover'}));
       if(!payload.length){alert('Não há marcações para salvar.');return;}
