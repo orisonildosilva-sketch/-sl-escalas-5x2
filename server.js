@@ -140,6 +140,7 @@ app.post('/api/schedules/import-planilha', auth, admin, async (req, res) => {
     if (duplicate.rowCount) throw new Error('Este modelo já foi importado. Selecione a escala existente na lista.');
     const created = await client.query('INSERT INTO schedules(title,start_date,end_date,weekly_hours,created_by) VALUES($1,$2,$3,$4,$5) RETURNING *', [model.title, model.start, model.end, model.hours, req.user.id]);
     const scheduleId = created.rows[0].id;
+    for (const holiday of (model.holidays || [])) await client.query('INSERT INTO holidays(holiday_date,title) VALUES($1,$2) ON CONFLICT(holiday_date) DO UPDATE SET title=EXCLUDED.title', [holiday.date, holiday.title]);
     const typeMap = { T:'trabalho', F:'folga', X:'extra', E:'extra', H:'feriado', V:'ferias', L:'plantao', P:'pendente' };
     const timeMap = Object.fromEntries(Object.entries(model.time_codes).map(([time, code]) => [code, time]));
     let employeesCreated = 0, assignmentsCreated = 0;
