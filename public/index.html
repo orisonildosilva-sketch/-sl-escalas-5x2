@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SL Escalas 5x2 | Sem Limite Telecom</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main id="login" class="login-wrap">
+    <section class="login-card">
+      <div class="brand"><span class="brand-mark">SL</span><div><b>SEM LIMITE</b><small>TELECOM · GESTÃO DE ESCALAS</small></div></div>
+      <h1>SL Escalas 5x2</h1><p>Entre para administrar equipes, jornadas e folgas.</p>
+      <form id="login-form"><label>E-mail<input name="email" type="email" required autocomplete="username"></label><label>Senha<input name="password" type="password" required autocomplete="current-password"></label><button>Entrar no sistema</button><div id="login-error" class="error"></div></form>
+    </section>
+  </main>
+  <div id="app" class="shell hidden">
+    <aside class="sidebar"><div class="brand"><span class="brand-mark">SL</span><div><b>SEM LIMITE</b><small>TELECOM</small></div></div><div class="side-caption">GESTÃO OPERACIONAL</div><nav><button class="nav active" data-page="overview">Visão geral</button><button class="nav" data-page="employees">Colaboradores</button><button class="nav" data-page="departments">Setores</button><button class="nav" data-page="schedules">Escalas</button><button class="nav" data-page="holidays">Feriados</button></nav><button id="logout" class="logout">Sair</button></aside>
+    <section class="content"><header><div><small>SEM LIMITE TELECOM</small><h2 id="page-title">Visão geral</h2></div><span id="user-email" class="user-pill"></span></header>
+      <div id="page" class="page"></div>
+    </section>
+  </div>
+  <script src="/app.js"></script>
+</body></html>
