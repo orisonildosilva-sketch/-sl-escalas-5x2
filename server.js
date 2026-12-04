@@ -1,0 +1,160 @@
+const express = require('express');
+const helmet = require('helmet');
+const cookieParser = require('cookie-parser');
+const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
+const { Pool } = require('pg');
+const fs = require('fs');
+const path = require('path');
+
+const app = express();
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_URL && process.env.DATABASE_URL.includes('railway') ? { rejectUnauthorized: false } : undefined
+});
+const PORT = process.env.PORT || 3000;
+const JWT_SECRET = process.env.JWT_SECRET;
+
+app.use(helmet({ contentSecurityPolicy: false }));
+app.use(express.json({ limit: '1mb' }));
+app.use(cookieParser());
+app.use(express.static(path.join(__dirname, 'public')));
+
+function auth(req, res, next) {
+  try {
+    const token = req.cookies.sl_session;
+    if (!token) return res.status(401).json({ error: 'Faça login para continuar.' });
+    req.user = jwt.verify(token, JWT_SECRET);
+    next();
+  } catch {
+    res.clearCookie('sl_session');
+    return res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
+  }
+}
+function admin(req, res, next) {
+  if (req.user.role !== 'admin' && req.user.role !== 'gestor') return res.status(403).json({ error: 'Sem permissão.' });
+  next();
+}
+async function audit(userId, action, entity, entityId, details = {}) {
+  await pool.query('INSERT INTO audit_logs(user_id,action,entity,entity_id,details) VALUES($1,$2,$3,$4,$5)', [userId, action, entity, entityId || null, JSON.stringify(details)]);
+}
+async function init() {
+  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL não configurada.');
+  if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error('Configure JWT_SECRET com pelo menos 32 caracteres.');
+  const schema = fs.readFileSync(path.join(__dirname, 'database/schema.sql'), 'utf8');
+  await pool.query(schema);
+  const defaults = [
+    ['Técnica externa','alternada'], ['Suporte','alternada'], ['Comercial','propria'],
+    ['N3','alternada'], ['Financeiro','alternada'], ['Vendas corporativas','propria'],
+    ['DP','propria'], ['Supervisão','alternada']
+  ];
+  for (const item of defaults) await pool.query('INSERT INTO departments(name,schedule_mode) VALUES($1,$2) ON CONFLICT(name) DO NOTHING', item);
+  if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
+    const exists = await pool.query('SELECT id FROM users WHERE email=$1', [process.env.ADMIN_EMAIL.toLowerCase()]);
+    if (!exists.rowCount) {
+      const hash = await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
+      await pool.query('INSERT INTO users(email,password_hash,role) VALUES($1,$2,$3)', [process.env.ADMIN_EMAIL.toLowerCase(), hash, 'admin']);
+      console.log('Conta administrativa inicial criada.');
+    }
+  }
+}
+app.get('/api/health', async (_req, res) => {
+  try { await pool.query('SELECT 1'); res.json({ ok: true, service: 'SL Escalas 5x2' }); }
+  catch { res.status(503).json({ ok: false }); }
+});
+app.post('/api/login', async (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const password = String(req.body.password || '');
+  const result = await pool.query('SELECT id,email,password_hash,role FROM users WHERE email=$1', [email]);
+  if (!result.rowCount || !(await bcrypt.compare(password, result.rows[0].password_hash))) return res.status(401).json({ error: 'E-mail ou senha inválidos.' });
+  const u = result.rows[0];
+  const token = jwt.sign({ id: u.id, email: u.email, role: u.role }, JWT_SECRET, { expiresIn: '8h' });
+  res.cookie('sl_session', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', maxAge: 8 * 60 * 60 * 1000 });
+  res.json({ user: { id: u.id, email: u.email, role: u.role } });
+});
+app.post('/api/logout', (_req, res) => { res.clearCookie('sl_session'); res.json({ ok: true }); });
+app.get('/api/me', auth, (req, res) => res.json({ user: req.user }));
+app.get('/api/departments', auth, async (_req, res) => {
+  const r = await pool.query('SELECT d.*, count(e.id)::int AS employee_count FROM departments d LEFT JOIN employees e ON e.department_id=d.id AND e.active=true GROUP BY d.id ORDER BY d.name');
+  res.json(r.rows);
+});
+app.post('/api/departments', auth, admin, async (req, res) => {
+  const name = String(req.body.name || '').trim();
+  const mode = req.body.schedule_mode === 'propria' ? 'propria' : 'alternada';
+  if (!name) return res.status(400).json({ error: 'Informe o nome do setor.' });
+  try {
+    const r = await pool.query('INSERT INTO departments(name,schedule_mode) VALUES($1,$2) RETURNING *', [name, mode]);
+    await audit(req.user.id, 'create', 'department', r.rows[0].id, r.rows[0]);
+    res.status(201).json(r.rows[0]);
+  } catch (e) { res.status(409).json({ error: 'Setor já cadastrado ou dados inválidos.' }); }
+});
+app.get('/api/employees', auth, async (_req, res) => {
+  const r = await pool.query('SELECT e.*, d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id=e.department_id ORDER BY e.full_name');
+  res.json(r.rows);
+});
+app.post('/api/employees', auth, admin, async (req, res) => {
+  const name = String(req.body.full_name || '').trim();
+  const departmentId = req.body.department_id || null;
+  if (!name) return res.status(400).json({ error: 'Informe o nome do colaborador.' });
+  const r = await pool.query('INSERT INTO employees(full_name,department_id,notes) VALUES($1,$2,$3) RETURNING *', [name, departmentId, req.body.notes || null]);
+  await audit(req.user.id, 'create', 'employee', r.rows[0].id, { full_name: name, department_id: departmentId });
+  res.status(201).json(r.rows[0]);
+});
+app.patch('/api/employees/:id', auth, admin, async (req, res) => {
+  const r = await pool.query('UPDATE employees SET full_name=COALESCE($1,full_name), department_id=COALESCE($2,department_id), active=COALESCE($3,active), notes=COALESCE($4,notes) WHERE id=$5 RETURNING *',
+    [req.body.full_name || null, req.body.department_id ?? null, req.body.active ?? null, req.body.notes ?? null, req.params.id]);
+  if (!r.rowCount) return res.status(404).json({ error: 'Colaborador não encontrado.' });
+  await audit(req.user.id, 'update', 'employee', req.params.id, req.body);
+  res.json(r.rows[0]);
+});
+app.get('/api/holidays', auth, async (_req, res) => {
+  const r = await pool.query('SELECT * FROM holidays ORDER BY holiday_date');
+  res.json(r.rows);
+});
+app.post('/api/holidays', auth, admin, async (req, res) => {
+  if (!req.body.holiday_date || !req.body.title) return res.status(400).json({ error: 'Informe data e descrição do feriado.' });
+  const r = await pool.query('INSERT INTO holidays(holiday_date,title) VALUES($1,$2) ON CONFLICT(holiday_date) DO UPDATE SET title=EXCLUDED.title RETURNING *', [req.body.holiday_date, req.body.title]);
+  await audit(req.user.id, 'upsert', 'holiday', r.rows[0].id, r.rows[0]);
+  res.status(201).json(r.rows[0]);
+});
+app.get('/api/schedules', auth, async (_req, res) => {
+  const r = await pool.query('SELECT s.*, count(DISTINCT a.employee_id)::int AS employees, count(a.id)::int AS assignments FROM schedules s LEFT JOIN shift_assignments a ON a.schedule_id=s.id GROUP BY s.id ORDER BY s.start_date DESC');
+  res.json(r.rows);
+});
+app.post('/api/schedules', auth, admin, async (req, res) => {
+  const { title, start_date, end_date } = req.body;
+  if (!title || !start_date || !end_date || end_date < start_date) return res.status(400).json({ error: 'Informe título e período válido.' });
+  const r = await pool.query('INSERT INTO schedules(title,start_date,end_date,weekly_hours,created_by) VALUES($1,$2,$3,$4,$5) RETURNING *', [title, start_date, end_date, Number(req.body.weekly_hours || 42), req.user.id]);
+  await audit(req.user.id, 'create', 'schedule', r.rows[0].id, r.rows[0]);
+  res.status(201).json(r.rows[0]);
+});
+app.get('/api/schedules/:id/assignments', auth, async (req, res) => {
+  const r = await pool.query('SELECT a.*, e.full_name, d.name AS department_name FROM shift_assignments a JOIN employees e ON e.id=a.employee_id LEFT JOIN departments d ON d.id=e.department_id WHERE a.schedule_id=$1 ORDER BY a.work_date,e.full_name', [req.params.id]);
+  res.json(r.rows);
+});
+app.post('/api/schedules/:id/assignments', auth, admin, async (req, res) => {
+  const { employee_id, work_date, day_type } = req.body;
+  if (!employee_id || !work_date) return res.status(400).json({ error: 'Informe colaborador e data.' });
+  const kind = ['trabalho','folga','feriado'].includes(day_type) ? day_type : 'trabalho';
+  const r = await pool.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+    ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes RETURNING *`,
+    [req.params.id, employee_id, work_date, req.body.start_time || null, req.body.end_time || null, Number(req.body.break_minutes ?? 60), kind, req.body.notes || null]);
+  await audit(req.user.id, 'upsert', 'shift_assignment', r.rows[0].id, r.rows[0]);
+  res.status(201).json(r.rows[0]);
+});
+app.post('/api/swaps', auth, admin, async (req, res) => {
+  const { schedule_id, requester_employee_id, target_employee_id, requester_date, target_date } = req.body;
+  if (!schedule_id || !requester_employee_id || !target_employee_id || !requester_date || !target_date) return res.status(400).json({ error: 'Preencha todos os dados da troca.' });
+  const r = await pool.query('INSERT INTO swap_requests(schedule_id,requester_employee_id,target_employee_id,requester_date,target_date) VALUES($1,$2,$3,$4,$5) RETURNING *', [schedule_id, requester_employee_id, target_employee_id, requester_date, target_date]);
+  await audit(req.user.id, 'create', 'swap_request', r.rows[0].id, r.rows[0]);
+  res.status(201).json(r.rows[0]);
+});
+app.get('/api/audit', auth, admin, async (_req, res) => {
+  const r = await pool.query('SELECT a.*,u.email FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 200');
+  res.json(r.rows);
+});
+app.use((err, _req, res, _next) => { console.error(err); res.status(500).json({ error: 'Erro interno. Consulte os logs do sistema.' }); });
+
+init().then(() => app.listen(PORT, () => console.log(`SL Escalas 5x2 ativo na porta ${PORT}`)))
+  .catch(err => { console.error('Falha ao iniciar:', err.message); process.exit(1); });
