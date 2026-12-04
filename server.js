@@ -164,9 +164,16 @@ app.post('/api/schedules/import-planilha', auth, admin, async (req, res) => {
         assignmentsCreated++;
       }
     }
-    await audit(req.user.id, 'import_planilha_modelo', 'schedule', scheduleId, { employees: model.employees.length, assignments: assignmentsCreated, source: 'planilha 5x2 42h' });
+    for (const duty of (model.finance_plantao || [])) {
+      const person = await client.query("SELECT e.id FROM employees e JOIN departments d ON d.id=e.department_id WHERE d.name='Financeiro' AND e.full_name=$1 ORDER BY e.id LIMIT 1", [duty.employee]);
+      if (person.rowCount) {
+        const note = 'PLANTÃO FINANCEIRO — ' + duty.employee + ': ' + duty.observation;
+        await client.query("UPDATE shift_assignments SET notes=concat_ws(' | ', NULLIF(notes,''), $4) WHERE schedule_id=$1 AND employee_id=$2 AND work_date=$3", [scheduleId, person.rows[0].id, duty.date, note]);
+      }
+    }
+    await audit(req.user.id, 'import_planilha_modelo', 'schedule', scheduleId, { employees: model.employees.length, assignments: assignmentsCreated, finance_plantao: (model.finance_plantao || []).length, source: 'planilha 5x2 42h' });
     await client.query('COMMIT');
-    res.status(201).json({ schedule: created.rows[0], employees: model.employees.length, created: employeesCreated, assignments: assignmentsCreated });
+    res.status(201).json({ schedule: created.rows[0], employees: model.employees.length, created: employeesCreated, assignments: assignmentsCreated, finance_plantao: (model.finance_plantao || []).length, warnings: model.warnings || [] });
   } catch (e) {
     await client.query('ROLLBACK');
     res.status(400).json({ error: e.message || 'Não foi possível importar a planilha.' });
