@@ -86,7 +86,7 @@ async function renderScheduleGrid(){
         return `<td><select class="day-select ${value||'unset'}" data-employee="${p.id}" data-date="${date}" aria-label="${esc(p.full_name)} em ${date}"><option value="" ${!value?'selected':''}>—</option><option value="trabalho" ${value==='trabalho'?'selected':''}>Trabalho</option><option value="folga" ${value==='folga'?'selected':''}>Folga</option><option value="feriado" ${value==='feriado'?'selected':''}>Feriado</option></select></td>`;
       }).join('')}</tr>`).join('')}
       </tbody></table></div>
-      <div class="schedule-actions"><span class="muted">As células vazias não geram marcação. Use “Limpar” para remover uma marcação existente.</span><button id="save-grid">Salvar alterações</button></div>
+      <div class="schedule-actions"><span class="muted">Escolha “—” em uma célula já preenchida para remover aquela marcação.</span><button id="save-grid">Salvar alterações</button></div>
     `;
     host.querySelectorAll('.day-select').forEach(sel=>sel.addEventListener('change',()=>{sel.className='day-select '+(sel.value||'unset');}));
     $('#save-grid').onclick=async()=>{
