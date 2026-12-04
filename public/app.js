@@ -19,7 +19,7 @@ async function loadBase(){[state.departments,state.employees,state.schedules,sta
 async function navigate(page){state.page=page;document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const names={overview:'Visão geral',employees:'Colaboradores',departments:'Setores',schedules:'Escalas',holidays:'Feriados'};$('#page-title').textContent=names[page];const root=$('#page');root.innerHTML='<p class="muted">Carregando...</p>';try{await loadBase();({overview,employees,departments,schedules,holidays}[page])();}catch(e){root.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}}
 function overview(){ $('#page').innerHTML=`<div class="cards"><div class="metric"><small>Setores cadastrados</small><strong>${state.departments.length}</strong></div><div class="metric"><small>Colaboradores</small><strong>${state.employees.filter(x=>x.active).length}</strong></div><div class="metric"><small>Escalas criadas</small><strong>${state.schedules.length}</strong></div><div class="metric"><small>Feriados cadastrados</small><strong>${state.holidays.length}</strong></div></div><div class="panel"><h3>Orientações do ambiente DEV</h3><p class="muted">Use dados fictícios durante os testes. A escala 5x2 e a jornada semanal precisam ser validadas pelo DP conforme legislação e norma coletiva antes do uso operacional.</p><div class="warning">A geração automática de folgas alternadas e a aprovação inteligente de trocas ainda não estão habilitadas nesta versão inicial.</div></div>`;}
 function departments(){ $('#page').innerHTML=`<div class="panel"><h3>Novo setor</h3><form id="dept-form" class="form-grid"><label>Nome do setor<input name="name" required></label><label>Modelo<select name="schedule_mode"><option value="alternada">Folgas alternadas</option><option value="propria">Escala própria</option></select></label><button>Adicionar setor</button></form></div><div class="panel"><h3>Setores</h3><table><thead><tr><th>Setor</th><th>Modelo</th><th>Colaboradores ativos</th></tr></thead><tbody>${state.departments.map(d=>`<tr><td>${esc(d.name)}</td><td><span class="pill">${d.schedule_mode==='propria'?'Própria':'Alternada'}</span></td><td>${d.employee_count}</td></tr>`).join('')}</tbody></table></div>`;$('#dept-form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api('/departments',{method:'POST',body:JSON.stringify(Object.fromEntries(f))});navigate('departments');}catch(x){alert(x.message);}};}
-function employees(){ $('#page').innerHTML=`<div class="panel"><h3>Novo colaborador</h3><form id="emp-form" class="form-grid"><label>Nome completo<input name="full_name" required></label><label>Setor<select name="department_id"><option value="">Sem setor</option>${state.departments.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></label><button>Cadastrar</button></form></div><div class="panel"><h3>Colaboradores</h3><table><thead><tr><th>Nome</th><th>Setor</th><th>Situação</th></tr></thead><tbody>${state.employees.map(e=>`<tr><td>${esc(e.full_name)}</td><td>${esc(e.department_name||'—')}</td><td>${e.active?'<span class="pill">Ativo</span>':'Inativo'}</td></tr>`).join('')}</tbody></table>${state.employees.length?'':'<div class="empty">Nenhum colaborador cadastrado.</div>'}</div>`;$('#emp-form').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.department_id=f.department_id||null;try{await api('/employees',{method:'POST',body:JSON.stringify(f)});navigate('employees');}catch(x){alert(x.message);}};}
+function employees(){ $('#page').innerHTML=`<div class="panel"><h3>Novo colaborador</h3><form id="emp-form" class="form-grid"><label>Nome completo<input name="full_name" required></label><label>Setor<select name="department_id"><option value="">Sem setor</option>${state.departments.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></label><label>Jornada semanal (h)<input name="weekly_hours" type="number" min="1" max="60" step="0.5" value="42"></label><button>Cadastrar</button></form></div><div class="panel"><h3>Colaboradores</h3><table><thead><tr><th>Nome</th><th>Setor</th><th>Jornada</th><th>Situação</th></tr></thead><tbody>${state.employees.map(e=>`<tr><td>${esc(e.full_name)}</td><td>${esc(e.department_name||'—')}</td><td>${e.weekly_hours?esc(e.weekly_hours)+'h':'—'}</td><td>${e.active?'<span class="pill">Ativo</span>':'Inativo'}</td></tr>`).join('')}</tbody></table>${state.employees.length?'':'<div class="empty">Nenhum colaborador cadastrado.</div>'}</div>`;$('#emp-form').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.department_id=f.department_id||null;try{await api('/employees',{method:'POST',body:JSON.stringify(f)});navigate('employees');}catch(x){alert(x.message);}};}
 async function schedules(){
   const root=$('#page');
   const selectedId = state.selectedSchedule || (state.schedules[0] && String(state.schedules[0].id)) || '';
@@ -77,6 +77,27 @@ async function renderScheduleGrid(){
     if(dates.length>62){host.innerHTML='<div class="warning">Este editor mostra até 62 dias por vez. Divida o período em escalas menores para facilitar a conferência.</div>';return;}
     if(!people.length){host.innerHTML='<div class="empty">Não há colaboradores ativos neste filtro. Cadastre ou ative colaboradores primeiro.</div>';return;}
     const map=new Map(assignments.map(a=>[a.employee_id+'|'+String(a.work_date).slice(0,10),a]));
+    const holidaySet=new Set(state.holidays.map(h=>String(h.holiday_date).slice(0,10)));
+    const weekMap=new Map();
+    dates.forEach(d=>{const monday=new Date(d);monday.setDate(monday.getDate()-((monday.getDay()+6)%7));const key=monday.toISOString().slice(0,10);if(!weekMap.has(key))weekMap.set(key,[]);weekMap.get(key).push(d);});
+    const auditRows=[];
+    for(const p of people){
+      for(const [weekStart,weekDates] of weekMap){
+        const dayRows=weekDates.map(d=>map.get(p.id+'|'+d.toISOString().slice(0,10))).filter(a=>a&&['trabalho','extra','plantao'].includes(a.day_type));
+        const missing=dayRows.filter(a=>!a.start_time||!a.end_time).length;
+        const hours=dayRows.reduce((sum,a)=>{if(!a.start_time||!a.end_time)return sum;const mins=t=>{const v=String(t).split(':').map(Number);return v[0]*60+(v[1]||0);};let span=mins(a.end_time)-mins(a.start_time);if(span<0)span+=1440;return sum+Math.max(0,span-(a.break_minutes||0))/60;},0);
+        const days=dayRows.length, partial=weekDates.length<7, holidayCount=weekDates.filter(d=>holidaySet.has(d.toISOString().slice(0,10))).length;
+        const target=Number(p.weekly_hours||schedule.weekly_hours||42);
+        let alert='';
+        if(missing)alert='Horário pendente em '+missing+' dia(s)';
+        else if(days>5)alert='Mais de 5 dias trabalhados';
+        else if(!partial&&!holidayCount&&days<5)alert='Menos de 5 dias trabalhados';
+        else if(!partial&&!holidayCount&&days===5&&hours>target)alert='Acima da meta de '+target+'h';
+        else if(!partial&&!holidayCount&&days===5&&hours<target)alert='Abaixo da meta: '+hours.toFixed(1)+'h / '+target+'h';
+        if(alert)auditRows.push({name:p.full_name,dept:p.department_name||'',week:weekStart,days,hours:hours.toFixed(1),target,alert});
+      }
+    }
+    const auditHtml=`<div class="panel weekly-audit"><div class="section-head"><div><h3>Conferência semanal</h3><p class="muted">Horas calculadas a partir dos horários cadastrados, descontando o intervalo.</p></div><span class="pill">${auditRows.length} alerta(s)</span></div>${auditRows.length?`<div class="table-scroll"><table class="audit-table"><thead><tr><th>Colaborador</th><th>Semana</th><th>Dias</th><th>Horas</th><th>Meta</th><th>Conferência</th></tr></thead><tbody>${auditRows.map(x=>`<tr><td><strong>${esc(x.name)}</strong><small>${esc(x.dept)}</small></td><td>${x.week}</td><td>${x.days}</td><td>${x.hours}h</td><td>${x.target}h</td><td class="audit-warning">${esc(x.alert)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="success-text">Nenhum alerta nas semanas completas com horários confirmados.</p>'}</div>`;
     const dateLabel=d=>d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
     const weekday=d=>['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][d.getDay()];
     host.innerHTML=`
@@ -88,6 +109,7 @@ async function renderScheduleGrid(){
       }).join('')}</tr>`).join('')}
       </tbody></table></div>
       <div class="schedule-actions"><span class="muted">Escolha “—” em uma célula já preenchida para remover aquela marcação.</span><button id="save-grid">Salvar alterações</button></div>
+      ${auditHtml}
     `;
     host.querySelectorAll('.day-select').forEach(sel=>sel.addEventListener('change',()=>{sel.className='day-select '+(sel.value||'unset');}));
     $('#save-grid').onclick=async()=>{
