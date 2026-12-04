@@ -43,7 +43,10 @@ async function init() {
   if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error('Configure JWT_SECRET com pelo menos 32 caracteres.');
   const schema = fs.readFileSync(path.join(__dirname, 'database/schema.sql'), 'utf8');
   await pool.query(schema);
-  await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekly_hours NUMERIC(5,2)');
+  await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekly_hours NUMERIC(5,2) NOT NULL DEFAULT 42');
+  await pool.query('UPDATE employees SET weekly_hours=42 WHERE weekly_hours IS NULL');
+  await pool.query('ALTER TABLE employees ALTER COLUMN weekly_hours SET DEFAULT 42');
+  await pool.query('ALTER TABLE employees ALTER COLUMN weekly_hours SET NOT NULL');
   await pool.query("ALTER TABLE shift_assignments DROP CONSTRAINT IF EXISTS shift_assignments_day_type_check; ALTER TABLE shift_assignments ADD CONSTRAINT shift_assignments_day_type_check CHECK (day_type IN ('trabalho','folga','feriado','extra','ferias','plantao','pendente'));");
   const defaults = [
     ['Técnica externa','alternada'], ['Suporte','alternada'], ['Comercial','propria'],
@@ -132,7 +135,7 @@ app.post('/api/schedules', auth, admin, async (req, res) => {
 });
 
 app.post('/api/schedules/import-planilha', auth, admin, async (req, res) => {
-  const model = JSON.parse(fs.readFileSync(path.join(__dirname, 'data/planilha-modelo.json'), 'utf8'));
+  const model = JSON.parse(fs.readFileSync(path.join(__dirname, 'data/planilha-original.json'), 'utf8'));
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -150,7 +153,7 @@ app.post('/api/schedules/import-planilha', auth, admin, async (req, res) => {
       const dept = await client.query('SELECT id FROM departments WHERE name=$1', [person.d]);
       let employee = await client.query('SELECT id FROM employees WHERE full_name=$1 AND department_id=$2 ORDER BY id LIMIT 1', [person.n, dept.rows[0].id]);
       if (!employee.rowCount) {
-        employee = await client.query('INSERT INTO employees(full_name,department_id,notes,weekly_hours) VALUES($1,$2,$3,$4) RETURNING id', [person.n, dept.rows[0].id, person.note || null, person.weekly_hours || model.hours]);
+        employee = await client.query('INSERT INTO employees(full_name,department_id,notes,weekly_hours) VALUES($1,$2,$3,$4) RETURNING id', [person.n, dept.rows[0].id, person.note || null, person.weekly_hours_override || model.hours]);
         employeesCreated++;
       } else if (person.note) {
         await client.query('UPDATE employees SET notes=COALESCE(notes,$1), weekly_hours=COALESCE(weekly_hours,$2) WHERE id=$3', [person.note || null, person.weekly_hours || model.hours, employee.rows[0].id]);
@@ -162,7 +165,9 @@ app.post('/api/schedules/import-planilha', auth, admin, async (req, res) => {
         const time = timeMap[person.t[i]] || null;
         const parts = time ? time.split('-') : [null,null];
         const activeShift = ['trabalho','extra','plantao'].includes(dayType);
-        await client.query('INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes) VALUES($1,$2,($3::date + $4::int),$5,$6,60,$7,$8) ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes', [scheduleId, employeeId, model.start, i, activeShift ? parts[0] : null, activeShift ? parts[1] : null, dayType, person.note || null]);
+        const date = new Date(Date.parse(model.start + 'T00:00:00Z') + i*86400000).toISOString().slice(0,10);
+        const dayNote = (person.day_notes || []).find(n => n.date === date)?.note || null;
+        await client.query('INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes) VALUES($1,$2,($3::date + $4::int),$5,$6,60,$7,$8) ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes', [scheduleId, employeeId, model.start, i, activeShift ? parts[0] : null, activeShift ? parts[1] : null, dayType, dayNote]);
         assignmentsCreated++;
       }
     }
@@ -182,6 +187,49 @@ app.post('/api/schedules/import-planilha', auth, admin, async (req, res) => {
   } finally { client.release(); }
 });
 
+app.get('/api/schedules/:id/validation', auth, async (req, res) => {
+  const model = JSON.parse(fs.readFileSync(path.join(__dirname, 'data/planilha-original.json'), 'utf8'));
+  const result = await pool.query('SELECT a.work_date::text, a.day_type, a.start_time::text, a.end_time::text, a.break_minutes, e.id AS employee_id, e.full_name, e.weekly_hours, d.name AS department_name FROM shift_assignments a JOIN employees e ON e.id=a.employee_id LEFT JOIN departments d ON d.id=e.department_id WHERE a.schedule_id=$1 ORDER BY e.full_name,a.work_date', [req.params.id]);
+  const byPersonDate = new Map(result.rows.map(r => [r.full_name+'|'+r.work_date, r]));
+  const conflicts = [];
+  const splitNames = value => String(value || '').split(/\\s+e\\s+|,\\s*/).map(x=>x.trim()).filter(Boolean);
+  for (const day of (model.coverage || [])) {
+    for (const field of ['technicians','support','commercial','finance','assare']) {
+      const raw = String(day[field] || '');
+      if (!raw || raw === 'A DEFINIR' || raw.includes('Sem expediente') || raw.includes('Sem plantão')) continue;
+      for (const name of splitNames(raw)) {
+        const assignment = byPersonDate.get(name+'|'+day.date);
+        if (assignment && assignment.day_type === 'folga') conflicts.push({date:day.date,employee:name,area:field,issue:'Cobertura proposta, mas o calendário marca FOLGA.'});
+        if (!assignment) conflicts.push({date:day.date,employee:name,area:field,issue:'Pessoa indicada na cobertura sem marcação na escala.'});
+      }
+    }
+  }
+  const weekly = [];
+  for (const fromStr of ['2026-12-21','2026-12-28','2027-01-04']) {
+    const from = new Date(fromStr+'T00:00:00Z');
+    const to = new Date(from.getTime()+6*86400000);
+    const toStr=to.toISOString().slice(0,10);
+    const groups = new Map();
+    for (const row of result.rows) {
+      if (row.work_date < fromStr || row.work_date > toStr) continue;
+      if (!groups.has(row.employee_id)) groups.set(row.employee_id,{employee:row.full_name,department:row.department_name,expected:Number(row.weekly_hours||42),days:0,hours:0});
+      const g=groups.get(row.employee_id);
+      if (['trabalho','extra','plantao'].includes(row.day_type)) {
+        g.days++;
+        if (row.start_time && row.end_time) {
+          const mins=t=>{const m=String(t).match(/(\\d{2}):(\\d{2})/);return m?Number(m[1])*60+Number(m[2]):0;};
+          let span=mins(row.end_time)-mins(row.start_time); if(span<0)span+=1440;
+          g.hours+=(span-Number(row.break_minutes||0))/60;
+        }
+      }
+    }
+    for (const g of groups.values()) {
+      const hourGap=Math.abs(g.hours-g.expected);
+      if (g.days!==5 || hourGap>0.1) weekly.push({...g,week_start:fromStr,week_end:toStr,issue:'Previsto 5 dias e '+g.expected+'h; escala tem '+g.days+' dias e '+g.hours.toFixed(1)+'h calculadas.'});
+    }
+  }
+  res.json({warnings:model.warnings||[],coverage_conflicts:conflicts,weekly_exceptions:weekly,finance_plantao:model.finance_plantao||[],rules:model.operational_rules||{}});
+});
 app.get('/api/schedules/:id/assignments', auth, async (req, res) => {
   const r = await pool.query('SELECT a.*, e.full_name, d.name AS department_name FROM shift_assignments a JOIN employees e ON e.id=a.employee_id LEFT JOIN departments d ON d.id=e.department_id WHERE a.schedule_id=$1 ORDER BY a.work_date,e.full_name', [req.params.id]);
   res.json(r.rows);
