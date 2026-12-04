@@ -162,20 +162,24 @@ app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) =>
     for (const item of items) {
       const employeeId = Number(item.employee_id);
       const date = String(item.work_date || '');
-      const kind = ['trabalho','folga','feriado'].includes(item.day_type) ? item.day_type : null;
+      const kind = ['trabalho','folga','feriado','remover'].includes(item.day_type) ? item.day_type : null;
       if (!Number.isInteger(employeeId) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || date < start || date > end || !kind) {
         throw new Error('Há uma marcação inválida ou fora do período da escala.');
       }
       const employee = await client.query('SELECT id FROM employees WHERE id=$1 AND active=true', [employeeId]);
       if (!employee.rowCount) throw new Error('Um colaborador selecionado não está ativo ou não existe.');
-      await client.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-        ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET
-          start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,
-          break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes`,
-        [scheduleId, employeeId, date, kind === 'trabalho' ? (item.start_time || '08:00') : null,
-          kind === 'trabalho' ? (item.end_time || '17:00') : null,
-          Number(item.break_minutes ?? 60), kind, item.notes || null]);
+      if (kind === 'remover') {
+        await client.query('DELETE FROM shift_assignments WHERE schedule_id=$1 AND employee_id=$2 AND work_date=$3', [scheduleId, employeeId, date]);
+      } else {
+        await client.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+          ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET
+            start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,
+            break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes`,
+          [scheduleId, employeeId, date, kind === 'trabalho' ? (item.start_time || '08:00') : null,
+            kind === 'trabalho' ? (item.end_time || '17:00') : null,
+            Number(item.break_minutes ?? 60), kind, item.notes || null]);
+      }
     }
     await audit(req.user.id, 'bulk_upsert', 'shift_assignment', scheduleId, { count: items.length });
     await client.query('COMMIT');
