@@ -151,12 +151,14 @@ app.post('/api/schedules/import-planilha', auth, admin, async (req, res) => {
       if (person.x.length !== 31 || person.t.length !== 31) throw new Error('Modelo de planilha inválido: quantidade de dias incorreta.');
       await client.query('INSERT INTO departments(name,schedule_mode) VALUES($1,$2) ON CONFLICT(name) DO NOTHING', [person.d, person.d === 'Comercial' ? 'propria' : 'alternada']);
       const dept = await client.query('SELECT id FROM departments WHERE name=$1', [person.d]);
+      const employeeNotes = [person.note, person.roles ? 'Atuação: ' + person.roles.join(' / ') : null].filter(Boolean).join(' | ') || null;
       let employee = await client.query('SELECT id FROM employees WHERE full_name=$1 AND department_id=$2 ORDER BY id LIMIT 1', [person.n, dept.rows[0].id]);
+      const weeklyHours = Number(person.weekly_hours_override || model.hours);
       if (!employee.rowCount) {
-        employee = await client.query('INSERT INTO employees(full_name,department_id,notes,weekly_hours) VALUES($1,$2,$3,$4) RETURNING id', [person.n, dept.rows[0].id, person.note || null, person.weekly_hours_override || model.hours]);
+        employee = await client.query('INSERT INTO employees(full_name,department_id,notes,weekly_hours) VALUES($1,$2,$3,$4) RETURNING id', [person.n, dept.rows[0].id, employeeNotes, weeklyHours]);
         employeesCreated++;
-      } else if (person.note) {
-        await client.query('UPDATE employees SET notes=COALESCE(notes,$1), weekly_hours=COALESCE(weekly_hours,$2) WHERE id=$3', [person.note || null, person.weekly_hours || model.hours, employee.rows[0].id]);
+      } else {
+        await client.query('UPDATE employees SET notes=COALESCE(NULLIF(notes,\'\'),$1), weekly_hours=$2 WHERE id=$3', [employeeNotes, weeklyHours, employee.rows[0].id]);
       }
       const employeeId = employee.rows[0].id;
       for (let i=0; i<31; i++) {
