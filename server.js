@@ -50,7 +50,7 @@ async function init() {
   await pool.query('UPDATE employees SET weekly_hours=42 WHERE weekly_hours IS NULL');
   await pool.query('ALTER TABLE employees ALTER COLUMN weekly_hours SET DEFAULT 42');
   await pool.query('ALTER TABLE employees ALTER COLUMN weekly_hours SET NOT NULL');
-  await pool.query("ALTER TABLE shift_assignments DROP CONSTRAINT IF EXISTS shift_assignments_day_type_check; ALTER TABLE shift_assignments ADD CONSTRAINT shift_assignments_day_type_check CHECK (day_type IN ('trabalho','folga','feriado','extra','ferias','plantao','pendente'));");
+  await pool.query("ALTER TABLE shift_assignments DROP CONSTRAINT IF EXISTS shift_assignments_day_type_check; ALTER TABLE shift_assignments ADD CONSTRAINT shift_assignments_day_type_check CHECK (day_type IN ('trabalho','folga','feriado','extra','ferias','plantao','pendente','falta','atestado'));");
   const defaults = [
     ['Técnica externa','alternada'], ['Suporte','alternada'], ['Comercial','propria'],
     ['N3','alternada'], ['Financeiro','alternada'], ['Vendas corporativas','propria'],
@@ -99,12 +99,28 @@ app.post('/api/departments', auth, admin, async (req, res) => {
 app.delete('/api/departments/:id', auth, admin, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Setor inválido.' });
-  const used = await pool.query('SELECT count(*)::int AS total FROM employees WHERE department_id=$1', [id]);
-  if (used.rows[0].total > 0) return res.status(409).json({ error: 'Este setor possui colaboradores vinculados. Transfira ou exclua os colaboradores antes de excluir o setor.' });
-  const r = await pool.query('DELETE FROM departments WHERE id=$1 RETURNING id,name', [id]);
-  if (!r.rowCount) return res.status(404).json({ error: 'Setor não encontrado.' });
-  await audit(req.user.id, 'delete', 'department', id, r.rows[0]);
-  res.json({ ok: true });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const active = await client.query('SELECT full_name FROM employees WHERE department_id=$1 AND active=true ORDER BY full_name', [id]);
+    if (active.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Não é possível excluir: '+active.rowCount+' colaborador(es) ativo(s) ainda estão neste setor: '+active.rows.map(x=>x.full_name).join(', ')+'. Transfira os colaboradores primeiro.' });
+    }
+    const found = await client.query('SELECT id,name FROM departments WHERE id=$1 FOR UPDATE', [id]);
+    if (!found.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Setor não encontrado.' });
+    }
+    await client.query('UPDATE employees SET department_id=NULL WHERE department_id=$1 AND active=false', [id]);
+    await client.query('DELETE FROM departments WHERE id=$1', [id]);
+    await audit(req.user.id, 'delete', 'department', id, found.rows[0]);
+    await client.query('COMMIT');
+    res.json({ ok: true, message: 'Setor excluído. Cadastros inativos foram preservados sem vínculo com o setor.' });
+  } catch (e) {
+    await client.query('ROLLBACK');
+    res.status(400).json({ error: e.message || 'Não foi possível excluir o setor.' });
+  } finally { client.release(); }
 });
 app.get('/api/employees', auth, async (_req, res) => {
   const r = await pool.query('SELECT e.*, d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id=e.department_id ORDER BY e.full_name');
@@ -155,6 +171,17 @@ app.post('/api/schedules', auth, admin, async (req, res) => {
   res.status(201).json(r.rows[0]);
 });
 
+app.patch('/api/schedules/:id/status', auth, admin, async (req, res) => {
+  const id = Number(req.params.id);
+  const status = String(req.body.status || '');
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Escala inválida.' });
+  if (!['rascunho','publicada','arquivada'].includes(status)) return res.status(400).json({ error: 'Status inválido.' });
+  if (req.body.confirm !== true) return res.status(400).json({ error: 'Confirme a alteração de status.' });
+  const r = await pool.query('UPDATE schedules SET status=$1 WHERE id=$2 RETURNING id,title,status', [status,id]);
+  if (!r.rowCount) return res.status(404).json({ error: 'Escala não encontrada.' });
+  await audit(req.user.id, 'change_status', 'schedule', id, { status });
+  res.json({ ok: true, schedule: r.rows[0] });
+});
 app.delete('/api/schedules/:id', auth, admin, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Escala inválida.' });
@@ -172,7 +199,7 @@ app.delete('/api/schedules/:id', auth, admin, async (req, res) => {
     res.json({ ok: true, message: 'Escala e suas marcações foram excluídas.' });
   } catch (e) {
     await client.query('ROLLBACK');
-    res.status(400).json({ error: e.message || 'Não foi possível excluir a escala.' });
+    res.status(400).json({ error: e.code==='23503' ? 'Não foi possível excluir: há registros vinculados à escala. Verifique solicitações de troca ou dependências.' : (e.message || 'Não foi possível excluir a escala.') });
   } finally { client.release(); }
 });
 app.post('/api/schedules/import-planilha', auth, admin, async (req, res) => {
@@ -280,7 +307,7 @@ app.get('/api/schedules/:id/assignments', auth, async (req, res) => {
 app.post('/api/schedules/:id/assignments', auth, admin, async (req, res) => {
   const { employee_id, work_date, day_type } = req.body;
   if (!employee_id || !work_date) return res.status(400).json({ error: 'Informe colaborador e data.' });
-  const kind = ['trabalho','folga','feriado','extra','ferias','plantao','pendente'].includes(day_type) ? day_type : 'trabalho';
+  const kind = ['trabalho','folga','feriado','extra','ferias','plantao','pendente','falta','atestado'].includes(day_type) ? day_type : 'trabalho';
   const r = await pool.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8)
     ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes RETURNING *`,
@@ -307,7 +334,7 @@ app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) =>
     for (const item of items) {
       const employeeId = Number(item.employee_id);
       const date = String(item.work_date || '');
-      const kind = ['trabalho','folga','feriado','extra','ferias','plantao','pendente','remover'].includes(item.day_type) ? item.day_type : null;
+      const kind = ['trabalho','folga','feriado','extra','ferias','plantao','pendente','falta','atestado','remover'].includes(item.day_type) ? item.day_type : null;
       if (!Number.isInteger(employeeId) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || date < start || date > end || !kind) {
         throw new Error('Há uma marcação inválida ou fora do período da escala.');
       }
