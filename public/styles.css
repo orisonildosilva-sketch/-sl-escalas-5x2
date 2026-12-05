@@ -45,3 +45,17 @@
 .row-actions .secondary-action{background:#eaf1f8;color:#174d7e;padding:8px 10px;font-size:12px}
 .row-actions .publish-schedule{background:#16803c;padding:8px 10px;font-size:12px}
 .row-actions .danger-button{padding:8px 10px}
+
+.template-preview{margin:12px 0 18px}
+.template-week{display:grid;grid-template-columns:repeat(7,minmax(75px,1fr));gap:7px;overflow:auto}
+.template-week>div{padding:12px 8px;border:1px solid #dce3ed;border-radius:9px;text-align:center}
+.template-week small,.template-week strong{display:block}
+.template-week small{font-size:10px;color:#68788d;margin-bottom:6px}
+.template-week strong{font-size:11px}
+.template-week .trabalho{background:#d9ead3;color:#274e13;border-color:#b6d7a8}
+.template-week .folga{background:#fff2cc;color:#7f6000;border-color:#ffe599}
+#template-library h4{margin:22px 0 8px;color:#123b70}
+#template-library td small{display:block;color:#718096;margin-top:4px}
+#template-library .employee-template{min-width:180px;margin:0}
+#template-library .secondary-action{background:#eaf1f8;color:#174d7e}
+@media(max-width:760px){.template-week{grid-template-columns:repeat(7,88px)}}

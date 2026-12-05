@@ -46,6 +46,7 @@ async function init() {
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekly_hours NUMERIC(5,2) NOT NULL DEFAULT 42');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_mode TEXT NOT NULL DEFAULT \'alternada\'');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_start_date DATE');
+  await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS schedule_template_id BIGINT REFERENCES schedule_templates(id) ON DELETE SET NULL');
   await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_cycle_mode_check; ALTER TABLE employees ADD CONSTRAINT employees_cycle_mode_check CHECK (cycle_mode IN ('alternada','individual'));");
   await pool.query('UPDATE employees SET weekly_hours=42 WHERE weekly_hours IS NULL');
   await pool.query('ALTER TABLE employees ALTER COLUMN weekly_hours SET DEFAULT 42');
@@ -368,7 +369,7 @@ app.post('/api/schedules/generate', auth, admin, async (req,res)=>{
     return res.status(400).json({error:'Informe início e fim válidos para a nova escala.'});
   const span=(Date.parse(end_date+'T00:00:00Z')-Date.parse(start_date+'T00:00:00Z'))/86400000+1;
   if(span>62)return res.status(400).json({error:'O gerador aceita períodos de até 62 dias por vez.'});
-  const employeesResult=await pool.query("SELECT e.id,e.full_name,e.notes,e.weekly_hours,e.cycle_mode,e.cycle_start_date::text,d.id AS department_id,d.name AS department_name,d.schedule_mode FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.active=true ORDER BY d.name,e.full_name");
+  const employeesResult=await pool.query("SELECT e.id,e.full_name,e.notes,e.weekly_hours,e.cycle_mode,e.cycle_start_date::text,e.schedule_template_id,t.cycle_days AS template_cycle_days,t.start_time::text AS template_start_time,t.end_time::text AS template_end_time,t.break_minutes AS template_break_minutes,d.id AS department_id,d.name AS department_name,d.schedule_mode FROM employees e LEFT JOIN departments d ON d.id=e.department_id LEFT JOIN schedule_templates t ON t.id=e.schedule_template_id AND t.active=true WHERE e.active=true ORDER BY d.name,e.full_name");
   if(!employeesResult.rowCount)return res.status(400).json({error:'Cadastre ou importe os colaboradores antes de gerar.'});
   const holidayResult=await pool.query('SELECT holiday_date::text,title FROM holidays WHERE holiday_date BETWEEN $1 AND $2 ORDER BY holiday_date',[start_date,end_date]);
   const prior=await pool.query("SELECT DISTINCT ON (a.employee_id) a.employee_id,a.start_time::text FROM shift_assignments a JOIN schedules s ON s.id=a.schedule_id WHERE s.end_date < $1 AND a.start_time IS NOT NULL ORDER BY a.employee_id,s.end_date DESC,a.work_date DESC",[start_date]);
@@ -402,6 +403,49 @@ app.post('/api/schedules/generate', auth, admin, async (req,res)=>{
   finally{client.release();}
 });
 
+app.get('/api/schedule-templates', auth, async (_req,res)=>{
+  const r=await pool.query('SELECT t.*, count(e.id)::int AS employee_count FROM schedule_templates t LEFT JOIN employees e ON e.schedule_template_id=t.id AND e.active=true WHERE t.active=true GROUP BY t.id ORDER BY t.name');
+  res.json(r.rows);
+});
+app.post('/api/schedule-templates', auth, admin, async (req,res)=>{
+  const name=String(req.body.name||'').trim();
+  const days=Array.isArray(req.body.cycle_days)?req.body.cycle_days:[];
+  const off=days.map((x,i)=>x==='folga'?i:-1).filter(i=>i>=0);
+  const valid=days.length===7&&days.every(x=>x==='trabalho'||x==='folga')&&days.filter(x=>x==='trabalho').length===5&&off.length===2&&((off[1]-off[0]===1)||(off[0]===0&&off[1]===6));
+  if(!name)return res.status(400).json({error:'Informe o nome do modelo.'});
+  if(!valid)return res.status(400).json({error:'O ciclo precisa ter exatamente 5 dias de trabalho e 2 dias consecutivos de folga.'});
+  const start=String(req.body.start_time||'08:00'),end=String(req.body.end_time||'17:00'),breakMinutes=Number(req.body.break_minutes??60);
+  if(!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(start)||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(end)||!Number.isInteger(breakMinutes)||breakMinutes<0||breakMinutes>240)
+    return res.status(400).json({error:'Confira os horários e o intervalo do modelo.'});
+  try{
+    const r=await pool.query('INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes) VALUES($1,$2::jsonb,$3,$4,$5,$6) RETURNING *',[name,JSON.stringify(days),start,end,breakMinutes,req.body.notes||null]);
+    await audit(req.user.id,'create','schedule_template',r.rows[0].id,r.rows[0]);res.status(201).json(r.rows[0]);
+  }catch(e){res.status(409).json({error:'Já existe um modelo com esse nome ou os dados são inválidos.'});}
+});
+app.patch('/api/schedule-templates/:id', auth, admin, async (req,res)=>{
+  const days=Array.isArray(req.body.cycle_days)?req.body.cycle_days:null;
+  if(days){const off=days.map((x,i)=>x==='folga'?i:-1).filter(i=>i>=0);const valid=days.length===7&&days.every(x=>x==='trabalho'||x==='folga')&&days.filter(x=>x==='trabalho').length===5&&off.length===2&&((off[1]-off[0]===1)||(off[0]===0&&off[1]===6));if(!valid)return res.status(400).json({error:'O ciclo precisa ter exatamente 5 dias de trabalho e 2 dias consecutivos de folga.'});}
+  const r=await pool.query('UPDATE schedule_templates SET name=COALESCE($1,name),cycle_days=COALESCE($2::jsonb,cycle_days),start_time=COALESCE($3,start_time),end_time=COALESCE($4,end_time),break_minutes=COALESCE($5,break_minutes),notes=COALESCE($6,notes),updated_at=NOW() WHERE id=$7 AND active=true RETURNING *',
+   [req.body.name||null,days?JSON.stringify(days):null,req.body.start_time||null,req.body.end_time||null,req.body.break_minutes??null,req.body.notes??null,req.params.id]);
+  if(!r.rowCount)return res.status(404).json({error:'Modelo não encontrado.'});
+  await audit(req.user.id,'update','schedule_template',req.params.id,req.body);res.json(r.rows[0]);
+});
+app.delete('/api/schedule-templates/:id', auth, admin, async (req,res)=>{
+  const id=Number(req.params.id);
+  const used=await pool.query('SELECT count(*)::int AS total FROM employees WHERE schedule_template_id=$1 AND active=true',[id]);
+  if(used.rows[0].total)return res.status(409).json({error:'Este modelo está associado a '+used.rows[0].total+' colaborador(es). Desvincule antes de arquivar.'});
+  const r=await pool.query('UPDATE schedule_templates SET active=false,updated_at=NOW() WHERE id=$1 AND active=true RETURNING id,name',[id]);
+  if(!r.rowCount)return res.status(404).json({error:'Modelo não encontrado.'});
+  await audit(req.user.id,'archive','schedule_template',id,r.rows[0]);res.json({ok:true});
+});
+app.patch('/api/employees/:id/template', auth, admin, async (req,res)=>{
+  const templateId=req.body.schedule_template_id===null?null:Number(req.body.schedule_template_id);
+  if(templateId!==null&&!Number.isInteger(templateId))return res.status(400).json({error:'Modelo inválido.'});
+  if(templateId!==null){const t=await pool.query('SELECT id FROM schedule_templates WHERE id=$1 AND active=true',[templateId]);if(!t.rowCount)return res.status(404).json({error:'Modelo não encontrado.'});}
+  const r=await pool.query('UPDATE employees SET schedule_template_id=$1 WHERE id=$2 RETURNING id,full_name,schedule_template_id',[templateId,req.params.id]);
+  if(!r.rowCount)return res.status(404).json({error:'Colaborador não encontrado.'});
+  await audit(req.user.id,'assign_template','employee',req.params.id,r.rows[0]);res.json(r.rows[0]);
+});
 app.post('/api/swaps', auth, admin, async (req, res) => {
   const { schedule_id, requester_employee_id, target_employee_id, requester_date, target_date } = req.body;
   if (!schedule_id || !requester_employee_id || !target_employee_id || !requester_date || !target_date) return res.status(400).json({ error: 'Preencha todos os dados da troca.' });
