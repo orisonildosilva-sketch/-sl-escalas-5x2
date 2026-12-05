@@ -336,8 +336,20 @@ app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) =>
       const employeeId = Number(item.employee_id);
       const date = String(item.work_date || '');
       const kind = ['trabalho','folga','feriado','extra','ferias','plantao','pendente','falta','atestado','remover'].includes(item.day_type) ? item.day_type : null;
-      if (!Number.isInteger(employeeId) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < start || date > end || !kind) {
-        throw new Error('Há uma marcação inválida ou fora do período da escala.');
+      const validDateFormat = /^\d{4}-\d{2}-\d{2}$/.test(date);
+      const parsedDate = validDateFormat ? new Date(date + 'T00:00:00.000Z') : null;
+      const validCalendarDate = !!parsedDate && !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0,10) === date;
+      if (!Number.isInteger(employeeId)) {
+        throw new Error('Marcação ' + (items.indexOf(item)+1) + ': colaborador inválido (' + String(item.employee_id) + ').');
+      }
+      if (!validCalendarDate) {
+        throw new Error('Marcação ' + (items.indexOf(item)+1) + ': data inválida (' + date + ').');
+      }
+      if (date < start || date > end) {
+        throw new Error('Marcação ' + (items.indexOf(item)+1) + ': a data ' + date + ' está fora do período ' + start + ' a ' + end + '.');
+      }
+      if (!kind) {
+        throw new Error('Marcação ' + (items.indexOf(item)+1) + ': tipo de marcação inválido (' + String(item.day_type) + ').');
       }
       const employee = await client.query('SELECT id FROM employees WHERE id=$1 AND active=true', [employeeId]);
       if (!employee.rowCount) throw new Error('Um colaborador selecionado não está ativo ou não existe.');
