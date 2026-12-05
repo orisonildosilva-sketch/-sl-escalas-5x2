@@ -47,6 +47,11 @@ async function init() {
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_mode TEXT NOT NULL DEFAULT \'alternada\'');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_start_date DATE');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS schedule_template_id BIGINT REFERENCES schedule_templates(id) ON DELETE SET NULL');
+  await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekend_rotation_order SMALLINT');
+  await pool.query("ALTER TABLE schedule_templates ADD COLUMN IF NOT EXISTS rotation_mode TEXT NOT NULL DEFAULT 'fixed'");
+  await pool.query("ALTER TABLE schedule_templates ADD COLUMN IF NOT EXISTS rotation_anchor_date DATE NOT NULL DEFAULT (DATE_TRUNC('week', CURRENT_DATE)::date)");
+  await pool.query("ALTER TABLE schedule_templates DROP CONSTRAINT IF EXISTS schedule_templates_rotation_mode_check; ALTER TABLE schedule_templates ADD CONSTRAINT schedule_templates_rotation_mode_check CHECK (rotation_mode IN ('fixed','weekend_2x2'))");
+  await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_weekend_rotation_order_check; ALTER TABLE employees ADD CONSTRAINT employees_weekend_rotation_order_check CHECK (weekend_rotation_order IS NULL OR weekend_rotation_order BETWEEN 1 AND 4)");
   await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_cycle_mode_check; ALTER TABLE employees ADD CONSTRAINT employees_cycle_mode_check CHECK (cycle_mode IN ('alternada','individual'));");
   await pool.query('UPDATE employees SET weekly_hours=42 WHERE weekly_hours IS NULL');
   await pool.query('ALTER TABLE employees ALTER COLUMN weekly_hours SET DEFAULT 42');
@@ -381,7 +386,7 @@ app.post('/api/schedules/generate', auth, admin, async (req,res)=>{
     return res.status(400).json({error:'Informe início e fim válidos para a nova escala.'});
   const span=(Date.parse(end_date+'T00:00:00Z')-Date.parse(start_date+'T00:00:00Z'))/86400000+1;
   if(span>62)return res.status(400).json({error:'O gerador aceita períodos de até 62 dias por vez.'});
-  const employeesResult=await pool.query("SELECT e.id,e.full_name,e.notes,e.weekly_hours,e.cycle_mode,e.cycle_start_date::text,e.schedule_template_id,t.cycle_days AS template_cycle_days,t.start_time::text AS template_start_time,t.end_time::text AS template_end_time,t.break_minutes AS template_break_minutes,d.id AS department_id,d.name AS department_name,d.schedule_mode FROM employees e LEFT JOIN departments d ON d.id=e.department_id LEFT JOIN schedule_templates t ON t.id=e.schedule_template_id AND t.active=true WHERE e.active=true ORDER BY d.name,e.full_name");
+  const employeesResult=await pool.query("SELECT e.id,e.full_name,e.notes,e.weekly_hours,e.cycle_mode,e.cycle_start_date::text,e.schedule_template_id,t.cycle_days AS template_cycle_days,t.start_time::text AS template_start_time,t.end_time::text AS template_end_time,t.break_minutes AS template_break_minutes,t.rotation_mode AS template_rotation_mode,t.rotation_anchor_date::text AS template_rotation_anchor_date,e.weekend_rotation_order,d.id AS department_id,d.name AS department_name,d.schedule_mode FROM employees e LEFT JOIN departments d ON d.id=e.department_id LEFT JOIN schedule_templates t ON t.id=e.schedule_template_id AND t.active=true WHERE e.active=true ORDER BY d.name,e.full_name");
   if(!employeesResult.rowCount)return res.status(400).json({error:'Cadastre ou importe os colaboradores antes de gerar.'});
   const holidayResult=await pool.query('SELECT holiday_date::text,title FROM holidays WHERE holiday_date BETWEEN $1 AND $2 ORDER BY holiday_date',[start_date,end_date]);
   const prior=await pool.query("SELECT DISTINCT ON (a.employee_id) a.employee_id,a.start_time::text FROM shift_assignments a JOIN schedules s ON s.id=a.schedule_id WHERE s.end_date < $1 AND a.start_time IS NOT NULL ORDER BY a.employee_id,s.end_date DESC,a.work_date DESC",[start_date]);
@@ -460,15 +465,15 @@ app.post('/api/schedule-templates', auth, admin, async (req,res)=>{
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(end)||!Number.isInteger(breakMinutes)||breakMinutes<0||breakMinutes>240)
     return res.status(400).json({error:'Confira os horários e o intervalo do modelo.'});
   try{
-    const r=await pool.query('INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes) VALUES($1,$2::jsonb,$3,$4,$5,$6) RETURNING *',[name,JSON.stringify(days),start,end,breakMinutes,req.body.notes||null]);
+    const r=await pool.query('INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes,rotation_mode,rotation_anchor_date) VALUES($1,$2::jsonb,$3,$4,$5,$6,$7,COALESCE($8::date,DATE_TRUNC('week',CURRENT_DATE)::date)) RETURNING *',[name,JSON.stringify(days),start,end,breakMinutes,req.body.notes||null,req.body.rotation_mode==='weekend_2x2'?'weekend_2x2':'fixed',req.body.rotation_anchor_date||null]);
     await audit(req.user.id,'create','schedule_template',r.rows[0].id,r.rows[0]);res.status(201).json(r.rows[0]);
   }catch(e){res.status(409).json({error:'Já existe um modelo com esse nome ou os dados são inválidos.'});}
 });
 app.patch('/api/schedule-templates/:id', auth, admin, async (req,res)=>{
   const days=Array.isArray(req.body.cycle_days)?req.body.cycle_days:null;
   if(days){const off=days.map((x,i)=>x==='folga'?i:-1).filter(i=>i>=0);const valid=days.length===7&&days.every(x=>x==='trabalho'||x==='folga')&&days.filter(x=>x==='trabalho').length===5&&off.length===2&&((off[1]-off[0]===1)||(off[0]===0&&off[1]===6));if(!valid)return res.status(400).json({error:'O ciclo precisa ter exatamente 5 dias de trabalho e 2 dias consecutivos de folga.'});}
-  const r=await pool.query('UPDATE schedule_templates SET name=COALESCE($1,name),cycle_days=COALESCE($2::jsonb,cycle_days),start_time=COALESCE($3,start_time),end_time=COALESCE($4,end_time),break_minutes=COALESCE($5,break_minutes),notes=COALESCE($6,notes),updated_at=NOW() WHERE id=$7 AND active=true RETURNING *',
-   [req.body.name||null,days?JSON.stringify(days):null,req.body.start_time||null,req.body.end_time||null,req.body.break_minutes??null,req.body.notes??null,req.params.id]);
+  const r=await pool.query('UPDATE schedule_templates SET name=COALESCE($1,name),cycle_days=COALESCE($2::jsonb,cycle_days),start_time=COALESCE($3,start_time),end_time=COALESCE($4,end_time),break_minutes=COALESCE($5,break_minutes),notes=COALESCE($6,notes),rotation_mode=COALESCE($7,rotation_mode),rotation_anchor_date=COALESCE($8::date,rotation_anchor_date),updated_at=NOW() WHERE id=$9 AND active=true RETURNING *',
+   [req.body.name||null,days?JSON.stringify(days):null,req.body.start_time||null,req.body.end_time||null,req.body.break_minutes??null,req.body.notes??null,req.body.rotation_mode||null,req.body.rotation_anchor_date||null,req.params.id]);
   if(!r.rowCount)return res.status(404).json({error:'Modelo não encontrado.'});
   await audit(req.user.id,'update','schedule_template',req.params.id,req.body);res.json(r.rows[0]);
 });
@@ -482,9 +487,20 @@ app.delete('/api/schedule-templates/:id', auth, admin, async (req,res)=>{
 });
 app.patch('/api/employees/:id/template', auth, admin, async (req,res)=>{
   const templateId=req.body.schedule_template_id===null?null:Number(req.body.schedule_template_id);
+  const rotationOrder=req.body.weekend_rotation_order===null||req.body.weekend_rotation_order===undefined?null:Number(req.body.weekend_rotation_order);
   if(templateId!==null&&!Number.isInteger(templateId))return res.status(400).json({error:'Modelo inválido.'});
-  if(templateId!==null){const t=await pool.query('SELECT id FROM schedule_templates WHERE id=$1 AND active=true',[templateId]);if(!t.rowCount)return res.status(404).json({error:'Modelo não encontrado.'});}
-  const r=await pool.query('UPDATE employees SET schedule_template_id=$1 WHERE id=$2 RETURNING id,full_name,schedule_template_id',[templateId,req.params.id]);
+  if(rotationOrder!==null&&(!Number.isInteger(rotationOrder)||rotationOrder<1||rotationOrder>4))return res.status(400).json({error:'A posição do rodízio deve ser de 1 a 4.'});
+  if(templateId!==null){
+    const t=await pool.query('SELECT id,rotation_mode FROM schedule_templates WHERE id=$1 AND active=true',[templateId]);
+    if(!t.rowCount)return res.status(404).json({error:'Modelo não encontrado.'});
+    if(t.rows[0].rotation_mode==='weekend_2x2'&&rotationOrder===null)return res.status(400).json({error:'Defina a posição do técnico no rodízio (1 a 4).'});
+    if(t.rows[0].rotation_mode!=='weekend_2x2'&&rotationOrder!==null)return res.status(400).json({error:'Posição de rodízio só é usada no modelo 2x2.'});
+    if(rotationOrder!==null){
+      const duplicate=await pool.query('SELECT id,full_name FROM employees WHERE id<>$1 AND department_id=(SELECT department_id FROM employees WHERE id=$1) AND schedule_template_id=$2 AND weekend_rotation_order=$3 AND active=true',[req.params.id,templateId,rotationOrder]);
+      if(duplicate.rowCount)return res.status(409).json({error:'Esta posição já está atribuída a '+duplicate.rows[0].full_name+'.'});
+    }
+  }
+  const r=await pool.query('UPDATE employees SET schedule_template_id=$1,weekend_rotation_order=$2 WHERE id=$3 RETURNING id,full_name,schedule_template_id,weekend_rotation_order',[templateId,rotationOrder,req.params.id]);
   if(!r.rowCount)return res.status(404).json({error:'Colaborador não encontrado.'});
   await audit(req.user.id,'assign_template','employee',req.params.id,r.rows[0]);res.json(r.rows[0]);
 });
