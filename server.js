@@ -38,11 +38,16 @@ function admin(req, res, next) {
 async function audit(userId, action, entity, entityId, details = {}) {
   await pool.query('INSERT INTO audit_logs(user_id,action,entity,entity_id,details) VALUES($1,$2,$3,$4,$5)', [userId, action, entity, entityId || null, JSON.stringify(details)]);
 }
+
+const timekeepingRouter = require('./lib/timekeeping-router');
+app.use('/api/timekeeping', timekeepingRouter({ pool, auth, admin, audit }));
 async function init() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL não configurada.');
   if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error('Configure JWT_SECRET com pelo menos 32 caracteres.');
   const schema = fs.readFileSync(path.join(__dirname, 'database/schema.sql'), 'utf8');
   await pool.query(schema);
+  const timekeepingMigration = fs.readFileSync(path.join(__dirname, 'database/migrations/001_timekeeping.sql'), 'utf8');
+  await pool.query(timekeepingMigration);
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekly_hours NUMERIC(5,2) NOT NULL DEFAULT 42');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_mode TEXT NOT NULL DEFAULT \'alternada\'');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_start_date DATE');
