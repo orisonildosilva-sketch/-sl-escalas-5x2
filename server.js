@@ -52,7 +52,8 @@ async function init() {
   await pool.query("ALTER TABLE schedule_templates ADD COLUMN IF NOT EXISTS rotation_anchor_date DATE NOT NULL DEFAULT (DATE_TRUNC('week', CURRENT_DATE)::date)");
   await pool.query("ALTER TABLE schedule_templates DROP CONSTRAINT IF EXISTS schedule_templates_rotation_mode_check; ALTER TABLE schedule_templates ADD CONSTRAINT schedule_templates_rotation_mode_check CHECK (rotation_mode IN ('fixed','weekend_2x2'))");
   await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_weekend_rotation_order_check; ALTER TABLE employees ADD CONSTRAINT employees_weekend_rotation_order_check CHECK (weekend_rotation_order IS NULL OR weekend_rotation_order BETWEEN 1 AND 4)");
-  // A posição 1–4 pertence exclusivamente à Técnica Externa; limpa valores antigos em outros setores.\n  await pool.query("UPDATE employees e SET weekend_rotation_order=NULL FROM departments d WHERE d.id=e.department_id AND LOWER(BTRIM(d.name)) NOT IN ('técnica externa','técnica externa reversa') AND e.weekend_rotation_order IS NOT NULL");
+  // A posição 1–4 pertence exclusivamente à Técnica Externa; limpa valores antigos em outros setores.
+  await pool.query("UPDATE employees e SET weekend_rotation_order=NULL FROM departments d WHERE d.id=e.department_id AND LOWER(BTRIM(d.name)) NOT IN ('técnica externa','técnica externa reversa') AND e.weekend_rotation_order IS NOT NULL");
   await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_cycle_mode_check; ALTER TABLE employees ADD CONSTRAINT employees_cycle_mode_check CHECK (cycle_mode IN ('alternada','individual'));");
   await pool.query('UPDATE employees SET weekly_hours=42 WHERE weekly_hours IS NULL');
   await pool.query('ALTER TABLE employees ALTER COLUMN weekly_hours SET DEFAULT 42');
