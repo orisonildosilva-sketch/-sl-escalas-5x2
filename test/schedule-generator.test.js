@@ -70,7 +70,7 @@ test('rodízio mensal escala um técnico por domingo e mantém 5x2', () => {
   assert.equal(result.rotationErrors.length,0);
   const sundays=['2026-12-06','2026-12-13','2026-12-20','2026-12-27'].filter(d=>d>='2026-12-14');
   const sundayCounts=employees.map(e=>result.assignments.filter(a=>a.employee_id===e.id&&sundays.includes(a.work_date)&&a.day_type==='trabalho').length);
-  assert.deepEqual(sundayCounts,[0,0,1,2].map((v,i)=>i<2?0:v)); // positions 3 and 4 receive the Sundays in this partial period
+  assert.deepEqual(sundayCounts,[0,0,1,1]); // positions 3 and 4 receive one Sunday each in this partial period
   for(const date of ['2026-12-19','2026-12-26']){
     assert.equal(result.assignments.filter(a=>a.work_date===date&&a.day_type==='trabalho').length,4);
   }
