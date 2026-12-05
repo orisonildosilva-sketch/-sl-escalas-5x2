@@ -84,3 +84,20 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS idx_assignments_schedule_date ON shift_assignments(schedule_id, work_date);
 CREATE INDEX IF NOT EXISTS idx_assignments_employee_date ON shift_assignments(employee_id, work_date);
 CREATE INDEX IF NOT EXISTS idx_employees_department ON employees(department_id);
+
+
+-- Modelos reutilizáveis de escala; separados dos períodos já publicados.
+CREATE TABLE IF NOT EXISTS schedule_templates (
+  id BIGSERIAL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  cycle_days JSONB NOT NULL,
+  start_time TIME NOT NULL DEFAULT '08:00',
+  end_time TIME NOT NULL DEFAULT '17:00',
+  break_minutes INTEGER NOT NULL DEFAULT 60 CHECK (break_minutes >= 0),
+  notes TEXT,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (jsonb_typeof(cycle_days) = 'array' AND jsonb_array_length(cycle_days) = 7)
+);
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS schedule_template_id BIGINT REFERENCES schedule_templates(id) ON DELETE SET NULL;
