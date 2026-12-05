@@ -38,7 +38,7 @@ $('#logout').addEventListener('click',async()=>{await api('/logout',{method:'POS
 
 document.querySelectorAll('.nav').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.page)));
 async function loadBase(){[state.departments,state.employees,state.schedules,state.holidays,state.templates]=await Promise.all([api('/departments'),api('/employees'),api('/schedules'),api('/holidays'),api('/schedule-templates')]);}
-async function navigate(page){state.page=page;document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const names={overview:'Visão geral',employees:'Colaboradores',departments:'Setores',schedules:'Escalas',holidays:'Feriados',help:'Central de Ajuda'};$('#page-title').textContent=names[page];const root=$('#page');root.innerHTML='<p class="muted">Carregando...</p>';try{await loadBase();if(page==='help'){help();return;}({overview,employees,departments,schedules,holidays}[page])();}catch(e){root.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}}
+async function navigate(page){state.page=page;document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const names={overview:'Visão geral',employees:'Colaboradores',departments:'Setores',schedules:'Escalas',holidays:'Feriados',timekeeping:'Ponto e jornada',help:'Central de Ajuda'};$('#page-title').textContent=names[page];const root=$('#page');root.innerHTML='<p class="muted">Carregando...</p>';try{await loadBase();if(page==='help'){help();return;}({overview,employees,departments,schedules,holidays,timekeeping}[page])();}catch(e){root.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}}
 
 function help(){
  const articles=[
@@ -288,5 +288,25 @@ async function exportScheduleByDepartment(scheduleId){
   finally{if(button){button.disabled=false;button.textContent=oldLabel||'Baixar Excel (.xls)';}}
 }
 
+
+
+async function timekeeping(){
+ const root=$('#page'),today=new Date().toISOString().slice(0,10);
+ root.innerHTML=`<div class="panel"><div class="section-head"><div><h3>Controle de ponto e jornada</h3><p class="muted">Registro auditável de marcações e acompanhamento diário.</p></div><span class="pill">Módulo inicial</span></div><p class="warning">Nesta primeira etapa, o lançamento é administrativo. Não use como ponto eletrônico oficial antes da validação dos requisitos legais e técnicos.</p><form id="punch-form" class="form-grid"><label>Colaborador<select name="employee_id" required><option value="">Selecione</option>${state.employees.filter(e=>e.active).map(e=>'<option value="'+e.id+'">'+esc(e.full_name)+'</option>').join('')}</select></label><label>Marcação<select name="punch_type"><option value="entrada">Entrada</option><option value="inicio_intervalo">Início do intervalo</option><option value="fim_intervalo">Fim do intervalo</option><option value="saida">Saída</option></select></label><label>Data e hora<input name="punched_at" type="datetime-local"></label><button>Registrar marcação</button></form></div><div class="panel"><div class="section-head"><h3>Marcações registradas</h3><div class="toolbar"><input id="punch-date" type="date" value="${today}"><button id="refresh-punches" type="button">Atualizar</button></div></div><div id="punch-list" class="table-scroll"><p class="muted">Carregando...</p></div></div><div class="panel"><h3>Solicitações de correção</h3><div id="correction-list" class="table-scroll"><p class="muted">Carregando...</p></div></div>`;
+ const form=$('#punch-form');
+ form.onsubmit=async e=>{e.preventDefault();const data=Object.fromEntries(new FormData(form));if(data.punched_at)data.punched_at=new Date(data.punched_at).toISOString();else delete data.punched_at;try{await api('/timekeeping/punches',{method:'POST',body:JSON.stringify(data)});form.reset();await loadPunches();alert('Marcação registrada e preservada no histórico.');}catch(err){alert(err.message);}};
+ $('#refresh-punches').onclick=loadPunches;
+ async function loadPunches(){
+  const date=$('#punch-date').value||today,rows=await api('/timekeeping/punches?from='+date+'&to='+date);
+  $('#punch-list').innerHTML=rows.length?'<table><thead><tr><th>Colaborador</th><th>Tipo</th><th>Data e hora</th><th>Origem</th><th>Registrado por</th><th>Ação</th></tr></thead><tbody>'+rows.map(p=>'<tr><td>'+esc(p.full_name)+'</td><td>'+esc(({entrada:'Entrada',inicio_intervalo:'Início intervalo',fim_intervalo:'Fim intervalo',saida:'Saída'})[p.punch_type]||p.punch_type)+'</td><td>'+new Date(p.punched_at).toLocaleString('pt-BR')+'</td><td>'+esc(p.source)+'</td><td>'+esc(p.recorded_by_email||'—')+'</td><td><button class="secondary-action correction-request" data-id="'+p.id+'">Solicitar correção</button></td></tr>').join('')+'</tbody></table>':'<div class="empty">Nenhuma marcação nesta data.</div>';
+  $('#punch-list').querySelectorAll('.correction-request').forEach(btn=>btn.onclick=async()=>{const reason=prompt('Motivo da correção (mínimo 5 caracteres):');if(!reason)return;const type=prompt('Novo tipo: entrada, inicio_intervalo, fim_intervalo ou saida. Vazio para manter:')||null;const when=prompt('Nova data/hora AAAA-MM-DDTHH:MM. Vazio para manter:')||null;try{await api('/timekeeping/punches/'+btn.dataset.id+'/corrections',{method:'POST',body:JSON.stringify({reason,corrected_type:type,corrected_at:when?new Date(when).toISOString():null})});await loadCorrections();alert('Solicitação enviada para análise.');}catch(err){alert(err.message);}});
+ }
+ async function loadCorrections(){
+  const rows=await api('/timekeeping/corrections');
+  $('#correction-list').innerHTML=rows.length?'<table><thead><tr><th>Colaborador</th><th>Original</th><th>Correção solicitada</th><th>Motivo</th><th>Status</th><th>Ação</th></tr></thead><tbody>'+rows.map(c=>'<tr><td>'+esc(c.full_name)+'</td><td>'+new Date(c.original_at).toLocaleString('pt-BR')+'</td><td>'+esc(c.corrected_type||'Manter tipo')+' · '+(c.corrected_at?new Date(c.corrected_at).toLocaleString('pt-BR'):'Manter horário')+'</td><td>'+esc(c.reason)+'</td><td>'+esc(c.status)+'</td><td>'+(c.status==='pendente'?'<button class="review-correction" data-id="'+c.id+'" data-status="aprovada">Aprovar</button> <button class="danger-button review-correction" data-id="'+c.id+'" data-status="recusada">Recusar</button>':'—')+'</td></tr>').join('')+'</tbody></table>':'<div class="empty">Nenhuma solicitação de correção.</div>';
+  $('#correction-list').querySelectorAll('.review-correction').forEach(btn=>btn.onclick=async()=>{if(!confirm('Confirmar '+btn.dataset.status+' esta solicitação?'))return;try{await api('/timekeeping/corrections/'+btn.dataset.id+'/review',{method:'PATCH',body:JSON.stringify({status:btn.dataset.status})});await loadCorrections();}catch(err){alert(err.message);}});
+ }
+ try{await Promise.all([loadPunches(),loadCorrections()]);}catch(err){root.insertAdjacentHTML('beforeend','<div class="warning">'+esc(err.message)+'</div>');}
+}
 
 boot();
