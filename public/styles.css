@@ -25,3 +25,23 @@
 @media(max-width:760px){.export-toolbar{align-items:stretch;flex-direction:column}.export-button{width:100%}.quick-actions{display:grid;grid-template-columns:1fr}.quick-actions button{width:100%}}
 
 .danger-button{background:#b42318;color:#fff;padding:8px 11px;font-size:12px}.danger-button:hover{background:#912018}.danger-button:focus-visible{outline:3px solid #f4b4ae;outline-offset:2px}
+
+/* Cores padronizadas das marcações da escala */
+.day-select.trabalho,.legend-chip.trabalho{background:#d9ead3;color:#274e13;border-color:#b6d7a8}
+.day-select.folga,.legend-chip.folga{background:#fff2cc;color:#7f6000;border-color:#ffe599}
+.day-select.extra,.legend-chip.extra{background:#fce4d6;color:#9c3a00;border-color:#f4b183}
+.day-select.plantao,.legend-chip.plantao{background:#ddebf7;color:#1f4e79;border-color:#9fc5e8}
+.day-select.feriado,.legend-chip.feriado{background:#e7e6e6;color:#595959;border-color:#c9c9c9}
+.day-select.falta,.legend-chip.falta{background:#f4cccc;color:#990000;border-color:#e6b8af}
+.day-select.atestado,.legend-chip.atestado,.day-select.ferias,.legend-chip.ferias{background:#e4dfec;color:#604a7b;border-color:#c9b9d9}
+.day-select.pendente,.legend-chip.pendente{background:#fff2cc;color:#7f6000;border-color:#ffe599}
+.schedule-legend{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.legend-chip{display:inline-flex;align-items:center;padding:5px 8px;border:1px solid;border-radius:7px;font-size:11px;font-weight:700;white-space:nowrap}
+.status-pill{display:inline-block;padding:5px 9px;border-radius:16px;font-size:11px;font-weight:700}
+.status-rascunho{background:#fff2cc;color:#7f6000}
+.status-publicada{background:#d9ead3;color:#274e13}
+.status-arquivada{background:#e7e6e6;color:#595959}
+.row-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.row-actions .secondary-action{background:#eaf1f8;color:#174d7e;padding:8px 10px;font-size:12px}
+.row-actions .publish-schedule{background:#16803c;padding:8px 10px;font-size:12px}
+.row-actions .danger-button{padding:8px 10px}
