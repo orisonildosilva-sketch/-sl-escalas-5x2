@@ -465,7 +465,7 @@ app.post('/api/schedule-templates', auth, admin, async (req,res)=>{
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(end)||!Number.isInteger(breakMinutes)||breakMinutes<0||breakMinutes>240)
     return res.status(400).json({error:'Confira os horários e o intervalo do modelo.'});
   try{
-    const r=await pool.query('INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes,rotation_mode,rotation_anchor_date) VALUES($1,$2::jsonb,$3,$4,$5,$6,$7,COALESCE($8::date,DATE_TRUNC('week',CURRENT_DATE)::date)) RETURNING *',[name,JSON.stringify(days),start,end,breakMinutes,req.body.notes||null,req.body.rotation_mode==='weekend_2x2'?'weekend_2x2':'fixed',req.body.rotation_anchor_date||null]);
+    const r=await pool.query(`INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes,rotation_mode,rotation_anchor_date) VALUES($1,$2::jsonb,$3,$4,$5,$6,$7,COALESCE($8::date,DATE_TRUNC('week',CURRENT_DATE)::date)) RETURNING *`,[name,JSON.stringify(days),start,end,breakMinutes,req.body.notes||null,req.body.rotation_mode==='weekend_2x2'?'weekend_2x2':'fixed',req.body.rotation_anchor_date||null]);
     await audit(req.user.id,'create','schedule_template',r.rows[0].id,r.rows[0]);res.status(201).json(r.rows[0]);
   }catch(e){res.status(409).json({error:'Já existe um modelo com esse nome ou os dados são inválidos.'});}
 });
