@@ -53,15 +53,34 @@ async function init() {
   await pool.query("ALTER TABLE schedule_templates DROP CONSTRAINT IF EXISTS schedule_templates_rotation_mode_check; ALTER TABLE schedule_templates ADD CONSTRAINT schedule_templates_rotation_mode_check CHECK (rotation_mode IN ('fixed','weekend_2x2'))");
   await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_weekend_rotation_order_check; ALTER TABLE employees ADD CONSTRAINT employees_weekend_rotation_order_check CHECK (weekend_rotation_order IS NULL OR weekend_rotation_order BETWEEN 1 AND 4)");
   await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_cycle_mode_check; ALTER TABLE employees ADD CONSTRAINT employees_cycle_mode_check CHECK (cycle_mode IN ('alternada','individual'));");
+  // Posições iniciais conhecidas da Técnica Externa Reversa; nunca sobrescreve posições já cadastradas.
+  await pool.query(`UPDATE employees e SET weekend_rotation_order = CASE e.full_name
+    WHEN 'Daniel Freitas' THEN 1 WHEN 'José Alberto' THEN 2 WHEN 'Márcio' THEN 3 WHEN 'Roberto' THEN 4 END
+    WHERE e.weekend_rotation_order IS NULL
+      AND e.full_name IN ('Daniel Freitas','José Alberto','Márcio','Roberto')
+      AND e.department_id=(SELECT id FROM departments WHERE lower(name)=lower('Técnica Externa Reversa') LIMIT 1)
+      AND NOT EXISTS (SELECT 1 FROM employees x WHERE x.department_id=e.department_id AND x.weekend_rotation_order = CASE e.full_name
+        WHEN 'Daniel Freitas' THEN 1 WHEN 'José Alberto' THEN 2 WHEN 'Márcio' THEN 3 WHEN 'Roberto' THEN 4 END);`);
   await pool.query('UPDATE employees SET weekly_hours=42 WHERE weekly_hours IS NULL');
   await pool.query('ALTER TABLE employees ALTER COLUMN weekly_hours SET DEFAULT 42');
   await pool.query('ALTER TABLE employees ALTER COLUMN weekly_hours SET NOT NULL');
   await pool.query("ALTER TABLE shift_assignments DROP CONSTRAINT IF EXISTS shift_assignments_day_type_check; ALTER TABLE shift_assignments ADD CONSTRAINT shift_assignments_day_type_check CHECK (day_type IN ('trabalho','folga','feriado','extra','ferias','plantao','pendente','falta','atestado'));");
   const defaults = [
-    ['Técnica externa','alternada'], ['Suporte','alternada'], ['Comercial','propria'],
+    ['Técnica Externa Reversa','alternada'], ['Suporte','alternada'], ['Comercial','propria'],
     ['N3','alternada'], ['Financeiro','alternada'], ['Vendas corporativas','propria'],
     ['DP','propria'], ['Supervisão','alternada']
   ];
+  // Migração segura do nome legado; preserva IDs de colaboradores e marcações históricas.
+  await pool.query(`DO $ DECLARE old_id BIGINT; new_id BIGINT; BEGIN
+    SELECT id INTO old_id FROM departments WHERE lower(name)=lower('Técnica externa') LIMIT 1;
+    SELECT id INTO new_id FROM departments WHERE lower(name)=lower('Técnica Externa Reversa') LIMIT 1;
+    IF old_id IS NOT NULL AND new_id IS NULL THEN
+      UPDATE departments SET name='Técnica Externa Reversa' WHERE id=old_id;
+    ELSIF old_id IS NOT NULL AND new_id IS NOT NULL AND old_id<>new_id THEN
+      UPDATE employees SET department_id=new_id WHERE department_id=old_id;
+      DELETE FROM departments WHERE id=old_id;
+    END IF;
+  END $;`);
   for (const item of defaults) await pool.query('INSERT INTO departments(name,schedule_mode) VALUES($1,$2) ON CONFLICT(name) DO NOTHING', item);
   await pool.query("UPDATE employees SET department_id=(SELECT id FROM departments WHERE name='Suporte') WHERE full_name='Ana Lais' AND department_id=(SELECT id FROM departments WHERE name='Escritório - Iguatu')");
   if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
