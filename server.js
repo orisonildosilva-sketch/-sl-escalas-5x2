@@ -380,6 +380,33 @@ app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) =>
   } finally { client.release(); }
 });
 
+app.post('/api/schedules/:id/reset', auth, admin, async (req,res)=>{
+  const scheduleId=Number(req.params.id);
+  const employeeId=req.body.employee_id==null?null:Number(req.body.employee_id);
+  if(!Number.isInteger(scheduleId)||scheduleId<=0)return res.status(400).json({error:'Escala inválida.'});
+  if(req.body.confirm!==true)return res.status(400).json({error:'Confirme o reset antes de continuar.'});
+  if(employeeId!==null&&(!Number.isInteger(employeeId)||employeeId<=0))return res.status(400).json({error:'Colaborador inválido.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const schedule=await client.query('SELECT id,title,start_date::text,end_date::text FROM schedules WHERE id=$1 FOR UPDATE',[scheduleId]);
+    if(!schedule.rowCount)throw new Error('Escala não encontrada.');
+    if(employeeId!==null){
+      const employee=await client.query('SELECT id,full_name FROM employees WHERE id=$1',[employeeId]);
+      if(!employee.rowCount)throw new Error('Colaborador não encontrado.');
+    }
+    const deleted=employeeId===null
+      ? await client.query('DELETE FROM shift_assignments WHERE schedule_id=$1 RETURNING id',[scheduleId])
+      : await client.query('DELETE FROM shift_assignments WHERE schedule_id=$1 AND employee_id=$2 RETURNING id',[scheduleId,employeeId]);
+    await audit(req.user.id,'reset_schedule_assignments','schedule',scheduleId,{employee_id:employeeId,deleted:deleted.rowCount});
+    await client.query('COMMIT');
+    res.json({ok:true,deleted:deleted.rowCount,employee_id:employeeId,message:employeeId===null?'Escala limpa.':'Marcações do colaborador removidas.'});
+  }catch(e){
+    await client.query('ROLLBACK');
+    res.status(400).json({error:e.message||'Não foi possível resetar a escala.'});
+  }finally{client.release();}
+});
+
 app.post('/api/schedules/generate', auth, admin, async (req,res)=>{
   const {start_date,end_date,title,action}=req.body||{};
   if(!/^\d{4}-\d{2}-\d{2}$/.test(String(start_date||''))||!/^\d{4}-\d{2}-\d{2}$/.test(String(end_date||''))||end_date<start_date)
