@@ -331,7 +331,7 @@ app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) =>
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const schedule = await client.query('SELECT start_date,end_date FROM schedules WHERE id=$1 FOR UPDATE', [scheduleId]);
+    const schedule = await client.query('SELECT start_date::text AS start_date,end_date::text AS end_date FROM schedules WHERE id=$1 FOR UPDATE', [scheduleId]);
     if (!schedule.rowCount) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Escala não encontrada.' });
