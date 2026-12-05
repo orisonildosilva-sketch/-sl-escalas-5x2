@@ -59,3 +59,20 @@
 #template-library .employee-template{min-width:180px;margin:0}
 #template-library .secondary-action{background:#eaf1f8;color:#174d7e}
 @media(max-width:760px){.template-week{grid-template-columns:repeat(7,88px)}}
+
+
+/* Central de Ajuda / Wiki */
+.help-intro{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px;background:#fff;border:1px solid #e5eaf1;border-radius:14px}
+.help-intro h3{margin:0 0 5px;color:#123b70}.help-intro p{margin:0}.help-intro input{max-width:380px;margin:0}
+.help-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;margin-top:16px;align-items:start}
+.help-index{background:#fff;border:1px solid #e5eaf1;border-radius:14px;padding:16px;position:sticky;top:16px}
+.help-index>b{display:block;color:#123b70;margin-bottom:12px}
+#help-links{display:grid;gap:5px}
+#help-links button{background:transparent;color:#40536b;text-align:left;font-weight:600;padding:9px 10px}
+#help-links button:hover,#help-links button.active{background:#eaf2fb;color:#0c559b}
+.help-article{margin-top:0;line-height:1.75;color:#344054}
+.help-article h3{color:#123b70;margin:12px 0}
+.help-article ol,.help-article ul{padding-left:23px}
+.help-article li{margin:7px 0}
+.help-article .warning{margin:14px 0}
+@media(max-width:760px){.help-intro{align-items:stretch;flex-direction:column}.help-intro input{max-width:none}.help-layout{grid-template-columns:1fr}.help-index{position:static}.help-index #help-links{grid-template-columns:1fr 1fr}.help-article{padding:16px}}
