@@ -410,7 +410,8 @@ app.get('/api/schedule-templates', auth, async (_req,res)=>{
 app.post('/api/schedule-templates', auth, admin, async (req,res)=>{
   const name=String(req.body.name||'').trim();
   const days=Array.isArray(req.body.cycle_days)?req.body.cycle_days:[];
-  const off=days.map((x,i)=>x==='folga'?i:-1).filter(i=>i>=0);\n  const valid=days.length===7&&days.every(x=>x==='trabalho'||x==='folga')&&days.filter(x=>x==='trabalho').length===5&&off.length===2&&((off[1]-off[0]===1)||(off[0]===0&&off[1]===6));
+  const off=days.map((x,i)=>x==='folga'?i:-1).filter(i=>i>=0);
+  const valid=days.length===7&&days.every(x=>x==='trabalho'||x==='folga')&&days.filter(x=>x==='trabalho').length===5&&off.length===2&&((off[1]-off[0]===1)||(off[0]===0&&off[1]===6));
   if(!name)return res.status(400).json({error:'Informe o nome do modelo.'});
   if(!valid)return res.status(400).json({error:'O ciclo precisa ter exatamente 5 dias de trabalho e 2 dias consecutivos de folga.'});
   const start=String(req.body.start_time||'08:00'),end=String(req.body.end_time||'17:00'),breakMinutes=Number(req.body.break_minutes??60);
