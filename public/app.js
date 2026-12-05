@@ -92,7 +92,7 @@ async function schedules(){
     const button=$('#fill-from-models');button.disabled=true;button.textContent='Preenchendo...';
     try{
       const result=await api('/schedules/'+scheduleId+'/fill-from-models',{method:'POST',body:JSON.stringify({})});
-      alert('Preenchimento concluído.\\nNovas marcações: '+result.inserted+'\\nMarcações preservadas: '+result.preserved+'\\nColaboradores com modelo: '+result.templates+'\\n\\nConfira os alertas e horários antes de publicar.');
+      alert('Preenchimento concluído.\nNovas marcações: '+result.inserted+'\nMarcações preservadas: '+result.preserved+'\nColaboradores com modelo: '+result.templates+'\n\nConfira os alertas e horários antes de publicar.');
       await loadBase();schedules();
     }catch(err){alert(err.message);button.disabled=false;button.textContent='Preencher escala com modelos vinculados';}
   };
