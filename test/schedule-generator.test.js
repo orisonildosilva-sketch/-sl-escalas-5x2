@@ -70,12 +70,12 @@ test('rodízio mensal escala um técnico por domingo e mantém 5x2', () => {
   assert.equal(result.rotationErrors.length,0);
   const sundays=['2026-12-06','2026-12-13','2026-12-20','2026-12-27'].filter(d=>d>='2026-12-14');
   const sundayCounts=employees.map(e=>result.assignments.filter(a=>a.employee_id===e.id&&sundays.includes(a.work_date)&&a.day_type==='trabalho').length);
-  assert.deepEqual(sundayCounts,[0,0,1,1]); // positions 3 and 4 receive one Sunday each in this partial period
+  assert.deepEqual(sundayCounts,[1,1,1,1]);
   for(const date of ['2026-12-19','2026-12-26']){
-    assert.equal(result.assignments.filter(a=>a.work_date===date&&a.day_type==='trabalho').length,4);
+    assert.equal(result.assignments.filter(a=>a.work_date===date&&a.day_type==='trabalho').length,2);
   }
   for(const date of ['2026-12-20','2026-12-27']){
-    assert.equal(result.assignments.filter(a=>a.work_date===date&&a.day_type==='trabalho').length,1);
+    assert.equal(result.assignments.filter(a=>a.work_date===date&&a.day_type==='trabalho').length,2);
   }
   for(const e of employees){
     for(const monday of ['2026-12-14','2026-12-21']){
@@ -98,4 +98,20 @@ test('rodízio 2x2 bloqueia equipe sem quatro posições únicas', () => {
   const result=generate({start:'2026-12-14',end:'2026-12-20',employees,holidays:[]});
   assert.equal(result.rotationErrors.length,1);
   assert.ok(result.warnings.some(x=>x.includes('exatamente quatro técnicos')));
+});
+
+
+test('Suporte com seis colaboradores escala exatamente dois aos domingos e mantém 5x2',()=>{
+ const employees=Array.from({length:6},(_,i)=>({id:20+i,full_name:'Suporte '+(i+1),department_id:30,department_name:'Suporte',schedule_mode:'alternada',weekly_hours:42,cycle_mode:'alternada'}));
+ const result=generate({start:'2026-12-14',end:'2026-12-27',employees,holidays:[]});
+ assert.equal(result.assignments.length,84);
+ for(const date of ['2026-12-20','2026-12-27'])assert.equal(result.assignments.filter(a=>a.work_date===date&&a.day_type==='trabalho').length,2);
+ for(const e of employees)for(const monday of ['2026-12-14','2026-12-21']){
+  const end=new Date(Date.parse(monday+'T00:00:00Z')+6*86400000).toISOString().slice(0,10);
+  const week=result.assignments.filter(a=>a.employee_id===e.id&&a.work_date>=monday&&a.work_date<=end);
+  assert.equal(week.filter(a=>a.day_type==='trabalho').length,5);
+  const off=week.map((a,i)=>a.day_type==='folga'?i:-1).filter(i=>i>=0);
+  assert.equal(off.length,2);
+  assert.ok(off[1]-off[0]===1||off[1]-off[0]===6);
+ }
 });
