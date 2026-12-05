@@ -8,9 +8,9 @@ test('modelo 5x2 gera cinco dias úteis e duas folgas consecutivas', () => {
     employees: [{
       id: 1, full_name: 'Amanda Lais', department_id: 1,
       department_name: 'DP', schedule_mode: 'propria',
-      weekly_hours: 40, cycle_mode: 'alternada',
+      weekly_hours: 42, cycle_mode: 'alternada',
       template_cycle_days: ['trabalho','trabalho','trabalho','trabalho','trabalho','folga','folga'],
-      template_start_time: '08:00:00', template_end_time: '17:00:00',
+      template_start_time: '08:00:00', template_end_time: '17:24:00',
       template_break_minutes: 60
     }],
     holidays: []
@@ -19,7 +19,7 @@ test('modelo 5x2 gera cinco dias úteis e duas folgas consecutivas', () => {
   assert.deepEqual(result.assignments.map(x => x.day_type),
     ['trabalho','trabalho','trabalho','trabalho','trabalho','folga','folga']);
   assert.equal(result.assignments[0].start_time, '08:00');
-  assert.equal(result.assignments[0].end_time, '17:00');
+  assert.equal(result.assignments[0].end_time, '17:24');
   assert.equal(result.assignments[0].break_minutes, 60);
 });
 
@@ -29,7 +29,7 @@ test('feriado mantém classificação própria e não vira folga genérica', () 
     employees: [{
       id: 2, full_name: 'Colaborador', department_id: 2,
       department_name: 'DP', schedule_mode: 'propria',
-      weekly_hours: 40, cycle_mode: 'alternada',
+      weekly_hours: 42, cycle_mode: 'alternada',
       template_cycle_days: ['trabalho','trabalho','trabalho','trabalho','trabalho','folga','folga'],
       template_start_time: '08:00:00', template_end_time: '17:00:00',
       template_break_minutes: 60
@@ -60,7 +60,7 @@ test('geração sem modelo continua funcionando para ciclo alternado', () => {
 test('rodízio mensal escala um técnico por domingo e mantém 5x2', () => {
   const employees=[1,2,3,4].map(n=>({
     id:n,full_name:'Técnico '+n,department_id:9,department_name:'Técnica externa',
-    schedule_mode:'alternada',weekly_hours:40,cycle_mode:'alternada',
+    schedule_mode:'alternada',weekly_hours:42,cycle_mode:'alternada',
     schedule_template_id:20,weekend_rotation_order:n,
     template_rotation_mode:'weekend_2x2',template_rotation_anchor_date:'2026-12-14',
     template_cycle_days:['trabalho','trabalho','trabalho','trabalho','trabalho','folga','folga'],
@@ -84,14 +84,14 @@ test('rodízio mensal escala um técnico por domingo e mantém 5x2', () => {
       assert.equal(week.filter(a=>a.day_type==='trabalho').length,5);
       const off=week.map((a,i)=>a.day_type==='folga'?i:-1).filter(i=>i>=0);
       assert.equal(off.length,2);
-      assert.equal(off[1]-off[0],1);
+      assert.ok(off[1]-off[0]===1||off[1]-off[0]===6, 'as duas folgas devem ser consecutivas, inclusive na virada domingo/segunda');
     }
   }
 });
 test('rodízio 2x2 bloqueia equipe sem quatro posições únicas', () => {
   const employees=[1,2,3].map(n=>({
     id:n,full_name:'Técnico '+n,department_id:9,department_name:'Técnica externa',
-    weekly_hours:40,schedule_template_id:20,weekend_rotation_order:n,
+    weekly_hours: 42,schedule_template_id:20,weekend_rotation_order:n,
     template_rotation_mode:'weekend_2x2',template_rotation_anchor_date:'2026-12-14',
     template_cycle_days:['trabalho','trabalho','trabalho','trabalho','trabalho','folga','folga']
   }));
