@@ -63,6 +63,22 @@ async function init() {
     ['DP','propria'], ['Supervisão','alternada']
   ];
   for (const item of defaults) await pool.query('INSERT INTO departments(name,schedule_mode) VALUES($1,$2) ON CONFLICT(name) DO NOTHING', item);
+  // Modelos fixos iniciais para setores administrativos e equipes com folgas alternadas.
+  // A criação é idempotente e não altera modelos já configurados nem vincula colaboradores automaticamente.
+  const fixedTemplates = [
+    ['5x2 — Financeiro (sábado e domingo)', ['trabalho','trabalho','trabalho','trabalho','trabalho','folga','folga'], '08:00', '17:00', 60, 'Modelo fixo semanal para o Financeiro. Ajuste os horários conforme a jornada aprovada.'],
+    ['5x2 — Suporte (segunda e terça)', ['folga','folga','trabalho','trabalho','trabalho','trabalho','trabalho'], '08:00', '17:00', 60, 'Modelo com domingo trabalhado; use para distribuir a cobertura de domingo no Suporte.'],
+    ['5x2 — Suporte (terça e quarta)', ['trabalho','folga','folga','trabalho','trabalho','trabalho','trabalho'], '08:00', '17:00', 60, 'Modelo com domingo trabalhado; use para alternar as folgas do Suporte.'],
+    ['5x2 — Suporte (sábado e domingo)', ['trabalho','trabalho','trabalho','trabalho','trabalho','folga','folga'], '08:00', '17:00', 60, 'Modelo de dias úteis para alternância da equipe de Suporte.']
+  ];
+  for (const t of fixedTemplates) {
+    await pool.query(
+      `INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes,rotation_mode)
+       VALUES($1,$2::jsonb,$3,$4,$5,$6,'fixed')
+       ON CONFLICT(name) DO UPDATE SET active=true, updated_at=NOW()`,
+      [t[0], JSON.stringify(t[1]), t[2], t[3], t[4], t[5]]
+    );
+  }
   await pool.query("UPDATE employees SET department_id=(SELECT id FROM departments WHERE name='Suporte') WHERE full_name='Ana Lais' AND department_id=(SELECT id FROM departments WHERE name='Escritório - Iguatu')");
   if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
     const exists = await pool.query('SELECT id FROM users WHERE email=$1', [process.env.ADMIN_EMAIL.toLowerCase()]);
