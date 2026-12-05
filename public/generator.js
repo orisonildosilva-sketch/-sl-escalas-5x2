@@ -8,7 +8,7 @@
  const monthName=d=>d.toLocaleDateString('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'});
  function buildMonths(start,end){
   const out=[];let cursor=parse(start),last=parse(end);
-  while(cursor<=last){const monthEnd=new Date(Date.UTC(cursor.getUTCFullYear(),cursor.getUTCMonth()+1,0));const finish=monthEnd<last?monthEnd:last;out.push({start:iso(cursor),end:iso(finish),title:'Escala '+monthName(cursor)});cursor=new Date(Date.UTC(cursor.getUTCFullYear(),cursor.getUTCMonth()+1,1));}
+  while(cursor<=last){const monthEnd=new Date(Date.UTC(cursor.getUTCFullYear(),cursor.getUTCMonth()+1,0));const finish=monthEnd<last?monthEnd:last;out.push({start_date:iso(cursor),end_date:iso(finish),title:'Escala '+monthName(cursor)});cursor=new Date(Date.UTC(cursor.getUTCFullYear(),cursor.getUTCMonth()+1,1));}
   return out;
  }
  async function mount(){
@@ -36,7 +36,7 @@
   const warnings=previews.flatMap(x=>(x.data.warnings||[]).map(w=>x.month.title+': '+w));
   const pending=previews.flatMap(x=>(x.data.pending||[]).map(p=>({...p,month:x.month.title})));
   const weekly=previews.flatMap(x=>(x.data.weeklyExceptions||[]).map(p=>({...p,month:x.month.title})));
-  const monthRows=previews.map(x=>'<tr><td>'+esc(x.month.title)+'</td><td>'+br(x.month.start)+' a '+br(x.month.end)+'</td><td>'+x.data.summary.assignments+'</td><td>'+(x.data.warnings||[]).length+'</td><td>'+(x.data.pending||[]).length+'</td></tr>').join('');
+  const monthRows=previews.map(x=>'<tr><td>'+esc(x.month.title)+'</td><td>'+br(x.month.start_date)+' a '+br(x.month.end_date)+'</td><td>'+x.data.summary.assignments+'</td><td>'+(x.data.warnings||[]).length+'</td><td>'+(x.data.pending||[]).length+'</td></tr>').join('');
   let html='<div class="auto-summary"><div><b>'+sums.employees+'</b><small>colaboradores</small></div><div><b>'+sums.days+'</b><small>dias de calendário</small></div><div><b>'+sums.assignments+'</b><small>marcações previstas</small></div><div><b>'+sums.financePlantao+'</b><small>plantões financeiros</small></div></div>'+
    '<div class="warning">Prévia de '+previews.length+' períodos mensais. Os ciclos usam a data-base global '+br(form.start_date)+' e continuam entre os meses. Nada foi gravado.</div>'+
    '<h4>Períodos que serão criados</h4><div class="table-scroll"><table><thead><tr><th>Mês</th><th>Período</th><th>Marcações</th><th>Alertas</th><th>Pendências</th></tr></thead><tbody>'+monthRows+'</tbody></table></div>';
