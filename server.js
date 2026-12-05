@@ -423,8 +423,7 @@ app.post('/api/schedule-templates', auth, admin, async (req,res)=>{
 });
 app.patch('/api/schedule-templates/:id', auth, admin, async (req,res)=>{
   const days=Array.isArray(req.body.cycle_days)?req.body.cycle_days:null;
-  if(days&&!(days.length===7&&days.every(x=>x==='trabalho'||x==='folga')&&days.filter(x=>x==='trabalho').length===5&&days.filter(x=>x==='folga').length===2&&(()=>{const o=days.map((x,i)=>x==='folga'?i:-1).filter(i=>i>=0);return o.length===2&&((o[1]-o[0]===1)||(o[0]===0&&o[1]===6));})())
-    return res.status(400).json({error:'O ciclo precisa ter exatamente 5 dias de trabalho e 2 dias consecutivos de folga.'});
+  if(days){const off=days.map((x,i)=>x==='folga'?i:-1).filter(i=>i>=0);const valid=days.length===7&&days.every(x=>x==='trabalho'||x==='folga')&&days.filter(x=>x==='trabalho').length===5&&off.length===2&&((off[1]-off[0]===1)||(off[0]===0&&off[1]===6));if(!valid)return res.status(400).json({error:'O ciclo precisa ter exatamente 5 dias de trabalho e 2 dias consecutivos de folga.'});}
   const r=await pool.query('UPDATE schedule_templates SET name=COALESCE($1,name),cycle_days=COALESCE($2::jsonb,cycle_days),start_time=COALESCE($3,start_time),end_time=COALESCE($4,end_time),break_minutes=COALESCE($5,break_minutes),notes=COALESCE($6,notes),updated_at=NOW() WHERE id=$7 AND active=true RETURNING *',
    [req.body.name||null,days?JSON.stringify(days):null,req.body.start_time||null,req.body.end_time||null,req.body.break_minutes??null,req.body.notes??null,req.params.id]);
   if(!r.rowCount)return res.status(404).json({error:'Modelo não encontrado.'});
