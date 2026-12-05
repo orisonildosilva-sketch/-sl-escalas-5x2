@@ -520,7 +520,7 @@ app.patch('/api/employees/:id/template', auth, admin, async (req,res)=>{
   if(templateId!==null){
     const t=await pool.query('SELECT id,rotation_mode FROM schedule_templates WHERE id=$1 AND active=true',[templateId]);
     if(!t.rowCount)return res.status(404).json({error:'Modelo não encontrado.'});
-    if(t.rows[0].rotation_mode==='weekend_2x2'&&rotationOrder===null)return res.status(400).json({error:'Defina a posição do técnico no rodízio (1 a 4).'});
+    if(t.rows[0].rotation_mode==='weekend_2x2'){const owner=await pool.query('SELECT d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.id=$1',[req.params.id]);if(!owner.rowCount)return res.status(404).json({error:'Colaborador não encontrado.'});if(String(owner.rows[0].department_name||'').trim().toLowerCase()!=='técnica externa')return res.status(400).json({error:'O rodízio mensal 1 a 4 é exclusivo do setor Técnica externa.'});if(rotationOrder===null)return res.status(400).json({error:'Defina a posição do técnico no rodízio (1 a 4).'});}
     if(t.rows[0].rotation_mode!=='weekend_2x2'&&rotationOrder!==null)return res.status(400).json({error:'Posição de rodízio só é usada no modelo 2x2.'});
     if(rotationOrder!==null){
       const duplicate=await pool.query('SELECT id,full_name FROM employees WHERE id<>$1 AND department_id=(SELECT department_id FROM employees WHERE id=$1) AND schedule_template_id=$2 AND weekend_rotation_order=$3 AND active=true',[req.params.id,templateId,rotationOrder]);
