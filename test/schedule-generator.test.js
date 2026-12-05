@@ -40,3 +40,18 @@ test('feriado mantém classificação própria e não vira folga genérica', () 
   assert.equal(holiday.day_type, 'feriado');
   assert.match(holiday.notes, /Feriado: Feriado de teste/);
 });
+
+test('geração sem modelo continua funcionando para ciclo alternado', () => {
+  const result = generate({
+    start: '2026-12-16', end: '2026-12-22',
+    employees: [{
+      id: 3, full_name: 'Colaborador sem modelo', department_id: 3,
+      department_name: 'Suporte', schedule_mode: 'alternada',
+      weekly_hours: 42, cycle_mode: 'alternada', cycle_start_date: '2026-12-16'
+    }],
+    holidays: []
+  });
+  assert.equal(result.assignments.length, 7);
+  assert.equal(result.assignments[0].day_type, 'trabalho');
+  assert.ok(result.assignments.every(x => x.start_time === '08:00' || x.day_type === 'folga'));
+});
