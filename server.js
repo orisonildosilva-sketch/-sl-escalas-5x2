@@ -336,7 +336,7 @@ app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) =>
       const employeeId = Number(item.employee_id);
       const date = String(item.work_date || '');
       const kind = ['trabalho','folga','feriado','extra','ferias','plantao','pendente','falta','atestado','remover'].includes(item.day_type) ? item.day_type : null;
-      if (!Number.isInteger(employeeId) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date) || date < start || date > end || !kind) {
+      if (!Number.isInteger(employeeId) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < start || date > end || !kind) {
         throw new Error('Há uma marcação inválida ou fora do período da escala.');
       }
       const employee = await client.query('SELECT id FROM employees WHERE id=$1 AND active=true', [employeeId]);
@@ -415,7 +415,7 @@ app.post('/api/schedule-templates', auth, admin, async (req,res)=>{
   if(!name)return res.status(400).json({error:'Informe o nome do modelo.'});
   if(!valid)return res.status(400).json({error:'O ciclo precisa ter exatamente 5 dias de trabalho e 2 dias consecutivos de folga.'});
   const start=String(req.body.start_time||'08:00'),end=String(req.body.end_time||'17:00'),breakMinutes=Number(req.body.break_minutes??60);
-  if(!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(start)||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(end)||!Number.isInteger(breakMinutes)||breakMinutes<0||breakMinutes>240)
+  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(end)||!Number.isInteger(breakMinutes)||breakMinutes<0||breakMinutes>240)
     return res.status(400).json({error:'Confira os horários e o intervalo do modelo.'});
   try{
     const r=await pool.query('INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes) VALUES($1,$2::jsonb,$3,$4,$5,$6) RETURNING *',[name,JSON.stringify(days),start,end,breakMinutes,req.body.notes||null]);
