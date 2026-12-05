@@ -57,7 +57,7 @@ test('geração sem modelo continua funcionando para ciclo alternado', () => {
 });
 
 
-test('rodízio 2x2 mantém dois técnicos no sábado e dois no domingo e 5x2 semanal', () => {
+test('rodízio mensal escala um técnico por domingo e mantém 5x2', () => {
   const employees=[1,2,3,4].map(n=>({
     id:n,full_name:'Técnico '+n,department_id:9,department_name:'Técnica externa',
     schedule_mode:'alternada',weekly_hours:40,cycle_mode:'alternada',
@@ -68,24 +68,26 @@ test('rodízio 2x2 mantém dois técnicos no sábado e dois no domingo e 5x2 sem
   }));
   const result=generate({start:'2026-12-14',end:'2026-12-27',employees,holidays:[]});
   assert.equal(result.rotationErrors.length,0);
-  for(const date of ['2026-12-19','2026-12-20','2026-12-26','2026-12-27']){
-    const working=result.assignments.filter(a=>a.work_date===date&&a.day_type==='trabalho');
-    assert.equal(working.length,2,date+' deve ter exatamente dois técnicos trabalhando');
+  const sundays=['2026-12-06','2026-12-13','2026-12-20','2026-12-27'].filter(d=>d>='2026-12-14');
+  const sundayCounts=employees.map(e=>result.assignments.filter(a=>a.employee_id===e.id&&sundays.includes(a.work_date)&&a.day_type==='trabalho').length);
+  assert.deepEqual(sundayCounts,[0,0,1,2].map((v,i)=>i<2?0:v)); // positions 3 and 4 receive the Sundays in this partial period
+  for(const date of ['2026-12-19','2026-12-26']){
+    assert.equal(result.assignments.filter(a=>a.work_date===date&&a.day_type==='trabalho').length,4);
+  }
+  for(const date of ['2026-12-20','2026-12-27']){
+    assert.equal(result.assignments.filter(a=>a.work_date===date&&a.day_type==='trabalho').length,1);
   }
   for(const e of employees){
     for(const monday of ['2026-12-14','2026-12-21']){
-      const week=result.assignments.filter(a=>a.employee_id===e.id&&a.work_date>=monday&&a.work_date<=new Date(Date.parse(monday+'T00:00:00Z')+6*86400000).toISOString().slice(0,10));
+      const end=new Date(Date.parse(monday+'T00:00:00Z')+6*86400000).toISOString().slice(0,10);
+      const week=result.assignments.filter(a=>a.employee_id===e.id&&a.work_date>=monday&&a.work_date<=end);
       assert.equal(week.filter(a=>a.day_type==='trabalho').length,5);
-      assert.equal(week.filter(a=>a.day_type==='folga').length,2);
       const off=week.map((a,i)=>a.day_type==='folga'?i:-1).filter(i=>i>=0);
       assert.equal(off.length,2);
-      assert.ok(off[1]-off[0]===1 || (off[0]===0&&off[1]===6));
+      assert.equal(off[1]-off[0],1);
     }
-    const sundays=result.assignments.filter(a=>a.employee_id===e.id&&new Date(a.work_date+'T00:00:00Z').getUTCDay()===0);
-    assert.ok(sundays.some(a=>a.day_type==='folga'));
   }
 });
-
 test('rodízio 2x2 bloqueia equipe sem quatro posições únicas', () => {
   const employees=[1,2,3].map(n=>({
     id:n,full_name:'Técnico '+n,department_id:9,department_name:'Técnica externa',
