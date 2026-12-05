@@ -415,6 +415,36 @@ app.post('/api/schedules/generate', auth, admin, async (req,res)=>{
   finally{client.release();}
 });
 
+app.post('/api/schedules/:id/fill-from-models', auth, admin, async (req,res)=>{
+  const scheduleId=Number(req.params.id);
+  if(!Number.isInteger(scheduleId))return res.status(400).json({error:'Escala inválida.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const sr=await client.query("SELECT id,start_date::text,end_date::text,status FROM schedules WHERE id=$1 FOR UPDATE",[scheduleId]);
+    if(!sr.rowCount)throw new Error('Escala não encontrada.');
+    const schedule=sr.rows[0];
+    if(schedule.status!=='rascunho')throw new Error('Só é possível preencher automaticamente uma escala em rascunho.');
+    const employees=await client.query("SELECT e.id,e.full_name,e.notes,e.weekly_hours,e.cycle_mode,e.cycle_start_date::text,e.schedule_template_id,t.cycle_days AS template_cycle_days,t.start_time::text AS template_start_time,t.end_time::text AS template_end_time,t.break_minutes AS template_break_minutes,d.id AS department_id,d.name AS department_name,d.schedule_mode FROM employees e LEFT JOIN departments d ON d.id=e.department_id LEFT JOIN schedule_templates t ON t.id=e.schedule_template_id AND t.active=true WHERE e.active=true ORDER BY d.name,e.full_name");
+    if(!employees.rowCount)throw new Error('Não há colaboradores ativos.');
+    const holidays=await client.query('SELECT holiday_date::text,title FROM holidays WHERE holiday_date BETWEEN $1 AND $2',[schedule.start_date,schedule.end_date]);
+    const generator=require('./lib/schedule-generator');
+    const result=generator.generate({start:schedule.start_date,end:schedule.end_date,employees:employees.rows,holidays:holidays.rows,cycleOrigin:schedule.start_date});
+    let inserted=0, preserved=0;
+    for(const a of result.assignments){
+      const r=await client.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+        ON CONFLICT(schedule_id,employee_id,work_date) DO NOTHING RETURNING id`,
+        [scheduleId,a.employee_id,a.work_date,a.start_time,a.end_time,a.break_minutes,a.day_type,a.notes]);
+      if(r.rowCount)inserted++;else preserved++;
+    }
+    await audit(req.user.id,'fill_schedule_from_models','schedule',scheduleId,{inserted,preserved,employees:employees.rowCount,templates:employees.rows.filter(e=>e.schedule_template_id).length});
+    await client.query('COMMIT');
+    res.json({ok:true,inserted,preserved,employees:employees.rowCount,templates:employees.rows.filter(e=>e.schedule_template_id).length,warnings:result.warnings,pending:result.pending});
+  }catch(e){await client.query('ROLLBACK');res.status(400).json({error:e.message||'Não foi possível preencher a escala.'});}
+  finally{client.release();}
+});
+
 app.get('/api/schedule-templates', auth, async (_req,res)=>{
   const r=await pool.query('SELECT t.*, count(e.id)::int AS employee_count FROM schedule_templates t LEFT JOIN employees e ON e.schedule_template_id=t.id AND e.active=true WHERE t.active=true GROUP BY t.id ORDER BY t.name');
   res.json(r.rows);
