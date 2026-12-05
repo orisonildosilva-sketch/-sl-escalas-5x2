@@ -8,6 +8,26 @@ async function api(url, options={}) {
   return data;
 }
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('#fill-from-models');
+  if(!button)return;
+  event.preventDefault();
+  const scheduleId=$('#schedule-select')?.value;
+  if(!scheduleId){alert('Selecione uma escala primeiro.');return;}
+  const linked=state.employees.filter(e=>e.active&&e.schedule_template_id);
+  if(!confirm('Preencher os dias vazios da escala selecionada usando os modelos vinculados e as regras dos demais colaboradores?\\n\\nModelos vinculados: '+linked.length+' colaborador(es).\\nAs marcações existentes serão preservadas.'))return;
+  button.disabled=true;button.textContent='Preenchendo...';
+  try{
+    const result=await api('/schedules/'+scheduleId+'/fill-from-models',{method:'POST',body:JSON.stringify({})});
+    state.selectedSchedule=String(scheduleId);
+    await loadBase();
+    await schedules();
+    alert('Preenchimento concluído.\\nNovas marcações: '+result.inserted+'\\nMarcações preservadas: '+result.preserved+'\\nColaboradores com modelo: '+result.templates+'\\nPendências: '+(result.pending||[]).length+'\\nAlertas: '+(result.warnings||[]).length+'\\n\\nConfira a grade e as pendências antes de publicar.');
+  }catch(err){
+    alert('Não foi possível preencher a escala: '+err.message);
+    button.disabled=false;button.textContent='Preencher escala com modelos vinculados';
+  }
+});
 async function boot(){
   try { const d=await api('/me'); state.user=d.user; showApp(); }
   catch { $('#login').classList.remove('hidden'); $('#app').classList.add('hidden'); }
@@ -104,18 +124,6 @@ async function schedules(){
     catch(x){alert(x.message);}
   };
   $('#schedule-select').onchange=()=>{state.selectedSchedule=$('#schedule-select').value;renderScheduleGrid();};
-  $('#fill-from-models').onclick=async()=>{
-    const scheduleId=$('#schedule-select').value;
-    if(!scheduleId){alert('Selecione uma escala primeiro.');return;}
-    const linked=state.employees.filter(e=>e.active&&e.schedule_template_id);
-    if(!confirm('Preencher os dias vazios da escala selecionada usando os modelos vinculados e as regras atuais dos demais colaboradores?\n\nModelos vinculados: '+linked.length+' colaborador(es).\nMarcações existentes serão preservadas.'))return;
-    const button=$('#fill-from-models');button.disabled=true;button.textContent='Preenchendo...';
-    try{
-      const result=await api('/schedules/'+scheduleId+'/fill-from-models',{method:'POST',body:JSON.stringify({})});
-      alert('Preenchimento concluído.\nNovas marcações: '+result.inserted+'\nMarcações preservadas: '+result.preserved+'\nColaboradores com modelo: '+result.templates+'\n\nConfira os alertas e horários antes de publicar.');
-      await loadBase();schedules();
-    }catch(err){alert(err.message);button.disabled=false;button.textContent='Preencher escala com modelos vinculados';}
-  };
   $('#schedule-dept').onchange=renderScheduleGrid;
   $('#export-sector-xls').onclick=()=>exportScheduleByDepartment($('#schedule-select').value);
   document.querySelectorAll('.publish-schedule').forEach(b=>b.onclick=async()=>{if(!confirm('Publicar a escala "'+b.dataset.title+'"? Confirme que o RH revisou os horários, folgas, extras, feriados e pendências.'))return;try{await api('/schedules/'+b.dataset.id+'/status',{method:'PATCH',body:JSON.stringify({status:'publicada',confirm:true})});await loadBase();schedules();}catch(x){alert(x.message);}});document.querySelectorAll('.draft-schedule').forEach(b=>b.onclick=async()=>{if(!confirm('Voltar a escala "'+b.dataset.title+'" para rascunho? Ela deixará de aparecer como publicada.'))return;try{await api('/schedules/'+b.dataset.id+'/status',{method:'PATCH',body:JSON.stringify({status:'rascunho',confirm:true})});await loadBase();schedules();}catch(x){alert(x.message);}});document.querySelectorAll('.delete-schedule').forEach(b=>b.onclick=async()=>{if(!confirm('Excluir a escala "'+b.dataset.title+'" e TODAS as marcações vinculadas? Esta ação não pode ser desfeita.'))return;try{await api('/schedules/'+b.dataset.id,{method:'DELETE'});if(String(state.selectedSchedule)===String(b.dataset.id))state.selectedSchedule='';await loadBase();schedules();}catch(x){alert(x.message);}});
