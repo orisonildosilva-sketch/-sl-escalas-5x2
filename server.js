@@ -63,6 +63,7 @@ async function init() {
     ['DP','propria'], ['Supervisão','alternada']
   ];
   for (const item of defaults) await pool.query('INSERT INTO departments(name,schedule_mode) VALUES($1,$2) ON CONFLICT(name) DO NOTHING', item);
+  await pool.query("UPDATE employees SET department_id=(SELECT id FROM departments WHERE name='Suporte') WHERE full_name='Ana Lais' AND department_id=(SELECT id FROM departments WHERE name='Escritório - Iguatu')");
   if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
     const exists = await pool.query('SELECT id FROM users WHERE email=$1', [process.env.ADMIN_EMAIL.toLowerCase()]);
     if (!exists.rowCount) {
