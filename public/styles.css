@@ -224,3 +224,100 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
  .nav.active{box-shadow:inset 0 -2px #4b86b7!important}
  .welcome-panel{background:#edf4fa!important}
 }
+
+/* Tema clássico Windows XP — Luna azul */
+:root{
+ --xp-blue:#245edb;--xp-blue-dark:#003399;--xp-sky:#7ba2e7;
+ --xp-border:#7f9db9;--xp-bg:#ece9d8;--xp-text:#1b1b1b;
+}
+html,body{font-family:Tahoma,"Segoe UI",Arial,sans-serif!important;background:#dce8f7!important;color:var(--xp-text)}
+.shell{background:#dce8f7!important;grid-template-columns:244px minmax(0,1fr)}
+.sidebar{
+ background:linear-gradient(180deg,#3a6ea5 0%,#245edb 48%,#1941a5 100%)!important;
+ color:#fff!important;border-right:1px solid #16428b!important;
+ box-shadow:inset -1px 0 #8fb5e8!important;padding:18px 12px 14px!important;
+}
+.sidebar .brand{padding:5px 9px 18px}
+.sidebar .brand b,.sidebar .brand small{color:#fff!important}
+.brand-mark{background:linear-gradient(180deg,#ffcf70,#f28c22)!important;color:#713800!important;
+ border:1px solid #ffe1a4;border-radius:5px!important;box-shadow:0 1px 2px #001c55!important}
+.side-caption,.nav-group-label{color:#d9e8ff!important;letter-spacing:.7px!important}
+.sidebar nav{gap:3px!important}
+.nav{color:#fff!important;border-radius:4px!important;padding:10px 11px!important;font-family:Tahoma,Arial,sans-serif!important;font-size:12px!important}
+.nav:hover{background:#ffffff24!important;transform:none!important}
+.nav.active{background:linear-gradient(180deg,#fff 0%,#e5efff 100%)!important;color:#123c7a!important;
+ box-shadow:inset 0 0 0 1px #fff,0 1px 3px #00265c55!important}
+.nav-icon,.nav.active .nav-icon{background:transparent!important;color:inherit!important}
+.sidebar-footer{color:#e4efff!important;border-top:1px solid #ffffff40}
+.online-dot{background:#8bea67!important;box-shadow:0 0 0 2px #ffffff35!important}
+.logout{color:#fff!important;border:1px solid #ffffff55!important;border-radius:4px!important}
+.logout:hover{background:#ffffff20!important}
+.content{background:linear-gradient(180deg,#e8f1fc 0%,#dce8f7 100%)!important;padding:25px 32px!important}
+header{border-bottom:1px solid #9eb8d8!important;padding-bottom:16px!important}
+header .eyebrow{color:#4d6685!important}
+header h2{color:#173e73!important;font-weight:700!important;font-size:24px!important;letter-spacing:0!important}
+.environment-pill,.user-pill{background:linear-gradient(180deg,#fff,#e8f0fa)!important;border:1px solid #9eb6d2!important;border-radius:4px!important;color:#24466d!important}
+.page{padding-top:20px!important}
+.welcome-panel{
+ background:linear-gradient(180deg,#fff 0%,#f1f6fd 100%)!important;
+ border:1px solid #8ba9cf!important;border-radius:7px!important;
+ box-shadow:0 1px 3px #24466d25!important;padding:26px 30px!important;
+}
+.welcome-panel:after{display:none!important}
+.welcome-kicker{color:#4d6f9b!important}
+.welcome-copy h3{color:#17447e!important;font-weight:700!important;letter-spacing:0!important}
+.welcome-copy h3 em{color:#245edb!important}
+.welcome-copy p{color:#4c6078!important}
+.welcome-primary,.welcome-secondary{
+ border:1px solid #174a9c!important;border-radius:4px!important;
+ background:linear-gradient(180deg,#6ca5ed 0%,#367bd6 48%,#1e5dbb 50%,#2d70c9 100%)!important;
+ color:#fff!important;box-shadow:inset 0 1px #ffffff90,0 1px 2px #173d6d45!important;
+ padding:10px 16px!important;
+}
+.welcome-primary:hover,.welcome-secondary:hover{filter:brightness(1.06)}
+.art-calendar{border:1px solid #8ba9cf!important;border-radius:5px!important;box-shadow:0 5px 14px #173d6d25!important}
+.art-calendar-top b{color:#245edb!important}
+.art-orbit,.art-orb{display:none!important}
+.dashboard-section-heading h3,.workflow-panel h3,.side-info-card h3{color:#17447e!important;font-weight:700!important}
+.dashboard-metric,.action-card,.workflow-panel,.side-info-card,.help-intro,.help-index{
+ background:linear-gradient(180deg,#fff 0%,#f7faff 100%)!important;
+ border:1px solid #9eb6d2!important;border-radius:5px!important;
+ box-shadow:0 1px 2px #24466d18!important;
+}
+.dashboard-metric strong{color:#174b91!important;font-weight:700!important}
+.metric-icon,.action-icon{border-radius:4px!important;background:#e4efff!important;color:#245db3!important}
+.metric-icon.orange,.action-icon.orange{background:#fff0d8!important;color:#a85b0a!important}
+.metric-icon.violet,.action-icon.violet{background:#eee9fb!important;color:#6750a4!important}
+.metric-icon.green,.action-icon.green{background:#e5f4df!important;color:#38752b!important}
+.action-card{color:#23466e!important}
+.action-card:hover{transform:none!important;border-color:#4c83c4!important;background:#edf5ff!important;box-shadow:0 1px 4px #24466d25!important}
+.action-card b{color:#17447e!important}
+.action-card small,.dashboard-metric small,.workflow-panel p,.side-info-card p{color:#5c6f86!important}
+.workflow-steps i{border-radius:4px!important;background:#dceaff!important;color:#245db3!important}
+.side-note{background:#fff8e7!important;border:1px solid #d8bd7d!important;border-radius:5px!important}
+.side-note b{color:#86520a!important}.side-note p{color:#705f42!important}
+button{
+ border:1px solid #245a9e;border-radius:4px;
+ background:linear-gradient(180deg,#70a8ef 0%,#3c80d5 48%,#2464bd 50%,#397bd0 100%);
+ color:#fff;box-shadow:inset 0 1px #ffffff90,0 1px 2px #173d6d30;
+}
+button:hover{filter:brightness(1.05)}
+input,select,textarea{
+ border:1px solid #7f9db9!important;border-radius:3px!important;
+ background:#fff!important;color:#1b1b1b!important;
+ box-shadow:inset 0 1px 2px #00000012!important;
+}
+input:focus,select:focus,textarea:focus{outline:1px solid #245edb!important;border-color:#245edb!important}
+.metric,.panel{border:1px solid #9eb6d2!important;border-radius:5px!important;box-shadow:0 1px 2px #24466d18!important}
+th{background:#e6effb;color:#24466d!important}
+td{color:#293d55}
+.help-intro h3,.help-index>b,.help-article h3{color:#17447e!important}
+#help-links button{color:#24466d!important;border-radius:3px!important}
+#help-links button:hover,#help-links button.active{background:#dceaff!important;color:#123c7a!important}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #245edb!important;outline-offset:1px}
+@media(max-width:760px){
+ .content{padding:17px 13px!important}
+ .sidebar{border-right:0;border-bottom:1px solid #16428b!important}
+ .nav.active{box-shadow:inset 0 -2px #fff!important}
+ .welcome-panel{padding:21px!important}
+}
