@@ -49,6 +49,9 @@ async function init() {
   const timekeepingMigration = fs.readFileSync(path.join(__dirname, 'database/migrations/001_timekeeping.sql'), 'utf8');
   await pool.query(timekeepingMigration);
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekly_hours NUMERIC(5,2) NOT NULL DEFAULT 42');
+  await pool.query('ALTER TABLE departments ADD COLUMN IF NOT EXISTS saturday_coverage SMALLINT NOT NULL DEFAULT 1 CHECK (saturday_coverage BETWEEN 0 AND 99)');
+  await pool.query('ALTER TABLE departments ADD COLUMN IF NOT EXISTS sunday_coverage SMALLINT NOT NULL DEFAULT 1 CHECK (sunday_coverage BETWEEN 0 AND 99)');
+  await pool.query("UPDATE departments SET saturday_coverage=0,sunday_coverage=0 WHERE LOWER(name)='dp'");
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_mode TEXT NOT NULL DEFAULT \'alternada\'');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_start_date DATE');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS schedule_template_id BIGINT REFERENCES schedule_templates(id) ON DELETE SET NULL');
@@ -129,6 +132,20 @@ app.post('/api/departments', auth, admin, async (req, res) => {
     await audit(req.user.id, 'create', 'department', r.rows[0].id, r.rows[0]);
     res.status(201).json(r.rows[0]);
   } catch (e) { res.status(409).json({ error: 'Setor já cadastrado ou dados inválidos.' }); }
+});
+app.patch('/api/departments/:id/coverage', auth, admin, async (req,res) => {
+  const id=Number(req.params.id);
+  const saturday=Number(req.body.saturday_coverage), sunday=Number(req.body.sunday_coverage);
+  if(!Number.isInteger(id)||id<=0)return res.status(400).json({error:'Setor inválido.'});
+  if(!Number.isInteger(saturday)||!Number.isInteger(sunday)||saturday<0||saturday>99||sunday<0||sunday>99)
+    return res.status(400).json({error:'Informe quantidades inteiras entre 0 e 99.'});
+  const found=await pool.query('SELECT name FROM departments WHERE id=$1',[id]);
+  if(!found.rowCount)return res.status(404).json({error:'Setor não encontrado.'});
+  if(String(found.rows[0].name).trim().toLocaleLowerCase('pt-BR')==='dp'&&(saturday!==0||sunday!==0))
+    return res.status(400).json({error:'O DP foi definido sem cobertura aos sábados e domingos.'});
+  const r=await pool.query('UPDATE departments SET saturday_coverage=$1,sunday_coverage=$2 WHERE id=$3 RETURNING *',[saturday,sunday,id]);
+  await audit(req.user.id,'update_weekend_coverage','department',id,{saturday_coverage:saturday,sunday_coverage:sunday});
+  res.json(r.rows[0]);
 });
 app.delete('/api/departments/:id', auth, admin, async (req, res) => {
   const id = Number(req.params.id);
