@@ -38,19 +38,27 @@ function admin(req, res, next) {
 async function audit(userId, action, entity, entityId, details = {}) {
   await pool.query('INSERT INTO audit_logs(user_id,action,entity,entity_id,details) VALUES($1,$2,$3,$4,$5)', [userId, action, entity, entityId || null, JSON.stringify(details)]);
 }
+
+const timekeepingRouter = require('./lib/timekeeping-router');
+app.use('/api/timekeeping', timekeepingRouter({ pool, auth, admin, audit }));
 async function init() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL não configurada.');
   if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error('Configure JWT_SECRET com pelo menos 32 caracteres.');
   const schema = fs.readFileSync(path.join(__dirname, 'database/schema.sql'), 'utf8');
   await pool.query(schema);
+  const timekeepingMigration = fs.readFileSync(path.join(__dirname, 'database/migrations/001_timekeeping.sql'), 'utf8');
+  await pool.query(timekeepingMigration);
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekly_hours NUMERIC(5,2) NOT NULL DEFAULT 42');
+  await pool.query('ALTER TABLE departments ADD COLUMN IF NOT EXISTS saturday_coverage SMALLINT NOT NULL DEFAULT 1 CHECK (saturday_coverage BETWEEN 0 AND 99)');
+  await pool.query('ALTER TABLE departments ADD COLUMN IF NOT EXISTS sunday_coverage SMALLINT NOT NULL DEFAULT 1 CHECK (sunday_coverage BETWEEN 0 AND 99)');
+  await pool.query("UPDATE departments SET saturday_coverage=0,sunday_coverage=0 WHERE LOWER(name)='dp'");
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_mode TEXT NOT NULL DEFAULT \'alternada\'');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_start_date DATE');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS schedule_template_id BIGINT REFERENCES schedule_templates(id) ON DELETE SET NULL');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekend_rotation_order SMALLINT');
   await pool.query("ALTER TABLE schedule_templates ADD COLUMN IF NOT EXISTS rotation_mode TEXT NOT NULL DEFAULT 'fixed'");
   await pool.query("ALTER TABLE schedule_templates ADD COLUMN IF NOT EXISTS rotation_anchor_date DATE NOT NULL DEFAULT (DATE_TRUNC('week', CURRENT_DATE)::date)");
-  await pool.query("ALTER TABLE schedule_templates DROP CONSTRAINT IF EXISTS schedule_templates_rotation_mode_check; ALTER TABLE schedule_templates ADD CONSTRAINT schedule_templates_rotation_mode_check CHECK (rotation_mode IN ('fixed','weekend_2x2'))");
+  await pool.query("ALTER TABLE schedule_templates DROP CONSTRAINT IF EXISTS schedule_templates_rotation_mode_check; ALTER TABLE schedule_templates ADD CONSTRAINT schedule_templates_rotation_mode_check CHECK (rotation_mode IN ('fixed','weekend_2x2','progressive_2day'))");
   await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_weekend_rotation_order_check; ALTER TABLE employees ADD CONSTRAINT employees_weekend_rotation_order_check CHECK (weekend_rotation_order IS NULL OR weekend_rotation_order BETWEEN 1 AND 4)");
   await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_cycle_mode_check; ALTER TABLE employees ADD CONSTRAINT employees_cycle_mode_check CHECK (cycle_mode IN ('alternada','individual'));");
   await pool.query('UPDATE employees SET weekly_hours=42 WHERE weekly_hours IS NULL');
@@ -79,6 +87,12 @@ async function init() {
       [t[0], JSON.stringify(t[1]), t[2], t[3], t[4], t[5]]
     );
   }
+  await pool.query(
+    `INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes,rotation_mode,rotation_anchor_date)
+     VALUES($1,$2::jsonb,'08:00','17:00',60,$3,'progressive_2day',DATE_TRUNC('week',CURRENT_DATE)::date)
+     ON CONFLICT(name) DO UPDATE SET active=true,rotation_mode='progressive_2day',updated_at=NOW()`,
+    ['Técnica Externa — folgas progressivas 5x2', JSON.stringify(['folga','folga','trabalho','trabalho','trabalho','trabalho','trabalho']), 'Cada técnico folga dois dias consecutivos. O par avança dois dias a cada semana; posição 1 inicia segunda/terça, 2 quarta/quinta, 3 sexta/sábado, 4 domingo/segunda. Exige quatro técnicos com posições únicas.']
+  );
   await pool.query("UPDATE employees SET department_id=(SELECT id FROM departments WHERE name='Suporte') WHERE full_name='Ana Lais' AND department_id=(SELECT id FROM departments WHERE name='Escritório - Iguatu')");
   if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
     const exists = await pool.query('SELECT id FROM users WHERE email=$1', [process.env.ADMIN_EMAIL.toLowerCase()]);
@@ -118,6 +132,20 @@ app.post('/api/departments', auth, admin, async (req, res) => {
     await audit(req.user.id, 'create', 'department', r.rows[0].id, r.rows[0]);
     res.status(201).json(r.rows[0]);
   } catch (e) { res.status(409).json({ error: 'Setor já cadastrado ou dados inválidos.' }); }
+});
+app.patch('/api/departments/:id/coverage', auth, admin, async (req,res) => {
+  const id=Number(req.params.id);
+  const saturday=Number(req.body.saturday_coverage), sunday=Number(req.body.sunday_coverage);
+  if(!Number.isInteger(id)||id<=0)return res.status(400).json({error:'Setor inválido.'});
+  if(!Number.isInteger(saturday)||!Number.isInteger(sunday)||saturday<0||saturday>99||sunday<0||sunday>99)
+    return res.status(400).json({error:'Informe quantidades inteiras entre 0 e 99.'});
+  const found=await pool.query('SELECT name FROM departments WHERE id=$1',[id]);
+  if(!found.rowCount)return res.status(404).json({error:'Setor não encontrado.'});
+  if(String(found.rows[0].name).trim().toLocaleLowerCase('pt-BR')==='dp'&&(saturday!==0||sunday!==0))
+    return res.status(400).json({error:'O DP foi definido sem cobertura aos sábados e domingos.'});
+  const r=await pool.query('UPDATE departments SET saturday_coverage=$1,sunday_coverage=$2 WHERE id=$3 RETURNING *',[saturday,sunday,id]);
+  await audit(req.user.id,'update_weekend_coverage','department',id,{saturday_coverage:saturday,sunday_coverage:sunday});
+  res.json(r.rows[0]);
 });
 app.delete('/api/departments/:id', auth, admin, async (req, res) => {
   const id = Number(req.params.id);
@@ -509,7 +537,7 @@ app.post('/api/schedule-templates', auth, admin, async (req,res)=>{
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(end)||!Number.isInteger(breakMinutes)||breakMinutes<0||breakMinutes>240)
     return res.status(400).json({error:'Confira os horários e o intervalo do modelo.'});
   try{
-    const r=await pool.query(`INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes,rotation_mode,rotation_anchor_date) VALUES($1,$2::jsonb,$3,$4,$5,$6,$7,COALESCE($8::date,DATE_TRUNC('week',CURRENT_DATE)::date)) RETURNING *`,[name,JSON.stringify(days),start,end,breakMinutes,req.body.notes||null,req.body.rotation_mode==='weekend_2x2'?'weekend_2x2':'fixed',req.body.rotation_anchor_date||null]);
+    const r=await pool.query(`INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes,rotation_mode,rotation_anchor_date) VALUES($1,$2::jsonb,$3,$4,$5,$6,$7,COALESCE($8::date,DATE_TRUNC('week',CURRENT_DATE)::date)) RETURNING *`,[name,JSON.stringify(days),start,end,breakMinutes,req.body.notes||null,['weekend_2x2','progressive_2day'].includes(req.body.rotation_mode)?req.body.rotation_mode:'fixed',req.body.rotation_anchor_date||null]);
     await audit(req.user.id,'create','schedule_template',r.rows[0].id,r.rows[0]);res.status(201).json(r.rows[0]);
   }catch(e){res.status(409).json({error:'Já existe um modelo com esse nome ou os dados são inválidos.'});}
 });
@@ -537,12 +565,15 @@ app.patch('/api/employees/:id/template', auth, admin, async (req,res)=>{
   if(templateId!==null){
     const t=await pool.query('SELECT id,rotation_mode FROM schedule_templates WHERE id=$1 AND active=true',[templateId]);
     if(!t.rowCount)return res.status(404).json({error:'Modelo não encontrado.'});
-    if(t.rows[0].rotation_mode==='weekend_2x2'){const owner=await pool.query('SELECT d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.id=$1',[req.params.id]);if(!owner.rowCount)return res.status(404).json({error:'Colaborador não encontrado.'});if(!['técnica externa','técnica externa reversa'].includes(String(owner.rows[0].department_name||'').trim().toLocaleLowerCase('pt-BR')))return res.status(400).json({error:'O rodízio de posições 1 a 4 é exclusivo da Técnica Externa (incluindo Técnica Externa Reversa).'});if(rotationOrder===null)return res.status(400).json({error:'Defina a posição do técnico no rodízio (1 a 4).'});}
-    if(t.rows[0].rotation_mode!=='weekend_2x2'&&rotationOrder!==null)return res.status(400).json({error:'Posição de rodízio só é usada no modelo 2x2.'});
+    const owner=await pool.query('SELECT d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.id=$1',[req.params.id]);if(!owner.rowCount)return res.status(404).json({error:'Colaborador não encontrado.'});const department=String(owner.rows[0].department_name||'').trim().toLocaleLowerCase('pt-BR');const isTech=['técnica externa','técnica externa reversa'].includes(department);const isFinance=department==='financeiro';if(t.rows[0].rotation_mode==='weekend_2x2'&&!isTech)return res.status(400).json({error:'O rodízio 2x2 é exclusivo da Técnica Externa.'});if(t.rows[0].rotation_mode==='progressive_2day'&&!isTech&&!isFinance)return res.status(400).json({error:'Folgas progressivas estão disponíveis para Financeiro e Técnica Externa.'});if(isTech&&['weekend_2x2','progressive_2day'].includes(t.rows[0].rotation_mode)&&rotationOrder===null)return res.status(400).json({error:'Defina a posição do técnico no rodízio (1 a 4).'});
     if(rotationOrder!==null){
-      const duplicate=await pool.query('SELECT id,full_name FROM employees WHERE id<>$1 AND department_id=(SELECT department_id FROM employees WHERE id=$1) AND schedule_template_id=$2 AND weekend_rotation_order=$3 AND active=true',[req.params.id,templateId,rotationOrder]);
-      if(duplicate.rowCount)return res.status(409).json({error:'Esta posição já está atribuída a '+duplicate.rows[0].full_name+'.'});
+      const owner=await pool.query('SELECT d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.id=$1',[req.params.id]);
+      const isFinance=String(owner.rows[0]?.department_name||'').trim().toLocaleLowerCase('pt-BR')==='financeiro';
+      if(!isFinance){const duplicate=await pool.query('SELECT id,full_name FROM employees WHERE id<>$1 AND department_id=(SELECT department_id FROM employees WHERE id=$1) AND schedule_template_id=$2 AND weekend_rotation_order=$3 AND active=true',[req.params.id,templateId,rotationOrder]);if(duplicate.rowCount)return res.status(409).json({error:'Esta posição já está atribuída a '+duplicate.rows[0].full_name+'.'});}
     }
+  } else if(rotationOrder!==null){
+    const owner=await pool.query('SELECT d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.id=$1',[req.params.id]);
+    if(String(owner.rows[0]?.department_name||'').trim().toLocaleLowerCase('pt-BR')!=='financeiro')return res.status(400).json({error:'Grupo de domingo sem modelo só é permitido no Financeiro.'});
   }
   const r=await pool.query('UPDATE employees SET schedule_template_id=$1,weekend_rotation_order=$2 WHERE id=$3 RETURNING id,full_name,schedule_template_id,weekend_rotation_order',[templateId,rotationOrder,req.params.id]);
   if(!r.rowCount)return res.status(404).json({error:'Colaborador não encontrado.'});

@@ -14,8 +14,19 @@
     </section>
   </main>
   <div id="app" class="shell hidden">
-    <aside class="sidebar"><div class="brand"><span class="brand-mark">SL</span><div><b>SEM LIMITE</b><small>TELECOM</small></div></div><div class="side-caption">GESTÃO OPERACIONAL</div><nav><button class="nav active" data-page="overview">Início</button><button class="nav" data-page="schedules">Escalas e Excel</button><button class="nav" data-page="employees">Colaboradores</button><button class="nav" data-page="departments">Setores e equipes</button><button class="nav" data-page="holidays">Feriados</button><button class="nav" data-page="help">Central de Ajuda / Wiki</button></nav><button id="logout" class="logout">Sair</button></aside>
-    <section class="content"><header><div><small>SEM LIMITE TELECOM</small><h2 id="page-title">Visão geral</h2></div><span id="user-email" class="user-pill"></span></header>
+    <aside class="sidebar"><div class="brand"><span class="brand-mark">SL</span><div><b>SEM LIMITE</b><small>TELECOM</small></div></div><div class="side-caption">PAINEL PRINCIPAL</div><nav>
+      <button class="nav active" data-page="overview"><span class="nav-icon">⌂</span><span>Visão geral</span></button>
+      <div class="nav-group-label">PLANEJAMENTO</div>
+      <button class="nav" data-page="schedules"><span class="nav-icon">▦</span><span>Escalas e calendário</span></button>
+      <button class="nav" data-page="timekeeping"><span class="nav-icon">◷</span><span>Ponto e jornada</span></button>
+      <div class="nav-group-label">EQUIPE</div>
+      <button class="nav" data-page="employees"><span class="nav-icon">♙</span><span>Colaboradores</span></button>
+      <button class="nav" data-page="departments"><span class="nav-icon">▤</span><span>Setores e equipes</span></button>
+      <button class="nav" data-page="holidays"><span class="nav-icon">▣</span><span>Feriados</span></button>
+      <div class="nav-group-label">SUPORTE</div>
+      <button class="nav" data-page="help"><span class="nav-icon">?</span><span>Central de ajuda</span></button>
+    </nav><div class="sidebar-footer"><span class="online-dot"></span><span>Ambiente de gestão</span></div><button id="logout" class="logout"><span>↪</span> Sair do sistema</button></aside>
+    <section class="content"><header><div><small class="eyebrow">SEM LIMITE TELECOM <span>/</span> GESTÃO DE PESSOAS</small><h2 id="page-title">Visão geral</h2></div><div class="header-right"><span class="environment-pill"><i></i> Painel administrativo</span><span id="user-email" class="user-pill"></span></div></header>
       <div id="page" class="page"></div>
     </section>
   </div>
