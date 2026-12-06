@@ -76,3 +76,42 @@
 .help-article li{margin:7px 0}
 .help-article .warning{margin:14px 0}
 @media(max-width:760px){.help-intro{align-items:stretch;flex-direction:column}.help-intro input{max-width:none}.help-layout{grid-template-columns:1fr}.help-index{position:static}.help-index #help-links{grid-template-columns:1fr 1fr}.help-article{padding:16px}}
+
+/* Correção de tipografia: evita letras e linhas sobrepostas */
+html{
+  -webkit-text-size-adjust:100%;
+  text-size-adjust:100%;
+  font-kerning:normal;
+}
+body{
+  font-family:Inter,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;
+  line-height:1.5;
+  letter-spacing:normal;
+  font-synthesis:none;
+}
+button,input,select,textarea{
+  font-family:inherit;
+  letter-spacing:normal;
+  line-height:1.4;
+}
+h1,h2,h3,h4,h5,h6,p,small,strong,b,label,th,td,span,a,li{
+  overflow-wrap:normal;
+  word-break:normal;
+}
+h1,h2,h3,h4,h5,h6{
+  line-height:1.2;
+  letter-spacing:normal;
+}
+p,li,label,td,th{
+  line-height:1.5;
+}
+.nav,.logout,.quick-actions button,.action-card{
+  line-height:1.35;
+}
+.schedule-matrix th,.schedule-matrix td{
+  line-height:1.35;
+}
+@media(max-width:760px){
+  body{line-height:1.45}
+  h1,h2,h3,h4{line-height:1.2}
+}
