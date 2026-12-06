@@ -55,7 +55,7 @@ async function init() {
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekend_rotation_order SMALLINT');
   await pool.query("ALTER TABLE schedule_templates ADD COLUMN IF NOT EXISTS rotation_mode TEXT NOT NULL DEFAULT 'fixed'");
   await pool.query("ALTER TABLE schedule_templates ADD COLUMN IF NOT EXISTS rotation_anchor_date DATE NOT NULL DEFAULT (DATE_TRUNC('week', CURRENT_DATE)::date)");
-  await pool.query("ALTER TABLE schedule_templates DROP CONSTRAINT IF EXISTS schedule_templates_rotation_mode_check; ALTER TABLE schedule_templates ADD CONSTRAINT schedule_templates_rotation_mode_check CHECK (rotation_mode IN ('fixed','weekend_2x2'))");
+  await pool.query("ALTER TABLE schedule_templates DROP CONSTRAINT IF EXISTS schedule_templates_rotation_mode_check; ALTER TABLE schedule_templates ADD CONSTRAINT schedule_templates_rotation_mode_check CHECK (rotation_mode IN ('fixed','weekend_2x2','progressive_2day'))");
   await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_weekend_rotation_order_check; ALTER TABLE employees ADD CONSTRAINT employees_weekend_rotation_order_check CHECK (weekend_rotation_order IS NULL OR weekend_rotation_order BETWEEN 1 AND 4)");
   await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_cycle_mode_check; ALTER TABLE employees ADD CONSTRAINT employees_cycle_mode_check CHECK (cycle_mode IN ('alternada','individual'));");
   await pool.query('UPDATE employees SET weekly_hours=42 WHERE weekly_hours IS NULL');
@@ -84,6 +84,12 @@ async function init() {
       [t[0], JSON.stringify(t[1]), t[2], t[3], t[4], t[5]]
     );
   }
+  await pool.query(
+    `INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes,rotation_mode,rotation_anchor_date)
+     VALUES($1,$2::jsonb,'08:00','17:00',60,$3,'progressive_2day',DATE_TRUNC('week',CURRENT_DATE)::date)
+     ON CONFLICT(name) DO UPDATE SET active=true,rotation_mode='progressive_2day',updated_at=NOW()`,
+    ['Técnica Externa — folgas progressivas 5x2', JSON.stringify(['folga','folga','trabalho','trabalho','trabalho','trabalho','trabalho']), 'Cada técnico folga dois dias consecutivos. O par avança dois dias a cada semana; posição 1 inicia segunda/terça, 2 quarta/quinta, 3 sexta/sábado, 4 domingo/segunda. Exige quatro técnicos com posições únicas.']
+  );
   await pool.query("UPDATE employees SET department_id=(SELECT id FROM departments WHERE name='Suporte') WHERE full_name='Ana Lais' AND department_id=(SELECT id FROM departments WHERE name='Escritório - Iguatu')");
   if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
     const exists = await pool.query('SELECT id FROM users WHERE email=$1', [process.env.ADMIN_EMAIL.toLowerCase()]);
