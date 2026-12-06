@@ -108,3 +108,19 @@ test('Suporte com seis colaboradores escala dois aos domingos e mantém 5x2',()=
   assert.equal(off.length,2);assert.ok(off[1]-off[0]===1||off[1]-off[0]===6);
  }
 });
+
+
+test('Financeiro respeita o modelo fixo selecionado em vez de forçar rodízio progressivo',()=>{
+ const employees=[{id:101,full_name:'Stefanye',department_id:40,department_name:'Financeiro',schedule_mode:'alternada',weekly_hours:42,cycle_mode:'alternada',schedule_template_id:91,template_rotation_mode:'fixed',template_cycle_days:['folga','folga','trabalho','trabalho','trabalho','trabalho','trabalho'],template_start_time:'08:00:00',template_end_time:'17:00:00',template_break_minutes:60}];
+ const result=generate({start:'2026-12-14',end:'2026-12-20',employees,holidays:[]});
+ assert.deepEqual(result.assignments.map(x=>x.day_type),['folga','folga','trabalho','trabalho','trabalho','trabalho','trabalho']);
+ assert.equal(result.rotationErrors.length,0);
+});
+
+test('Financeiro pode usar folgas progressivas quando esse modelo estiver selecionado',()=>{
+ const names=['Stefanye','Leticia','Carol','Vitoria'];
+ const employees=names.map((name,i)=>({id:111+i,full_name:name,department_id:41,department_name:'Financeiro',schedule_mode:'alternada',weekly_hours:42,cycle_mode:'alternada',schedule_template_id:92,template_rotation_mode:'progressive_2day',template_rotation_anchor_date:'2026-12-14',template_cycle_days:['trabalho','trabalho','trabalho','trabalho','trabalho','folga','folga'],template_start_time:'08:00:00',template_end_time:'17:00:00',template_break_minutes:60}));
+ const result=generate({start:'2026-12-14',end:'2026-12-20',employees,holidays:[]});
+ assert.equal(result.rotationErrors.length,0);
+ for(const e of employees){const days=result.assignments.filter(a=>a.employee_id===e.id);assert.equal(days.filter(a=>a.day_type==='folga').length,2);}
+});
