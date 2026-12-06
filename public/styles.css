@@ -115,3 +115,56 @@ p,li,label,td,th{
   body{line-height:1.45}
   h1,h2,h3,h4{line-height:1.2}
 }
+
+/* Refinamento visual da leitura */
+:root{
+  font-family:"Segoe UI Variable","Segoe UI",Arial,sans-serif;
+  color:#26364a;
+  font-optical-sizing:auto;
+}
+body{
+  font-family:"Segoe UI Variable","Segoe UI",Arial,sans-serif;
+  font-size:15px;
+  line-height:1.55;
+  color:#26364a;
+  -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
+}
+h1,h2,h3,h4,h5,h6{
+  font-family:"Segoe UI Variable","Segoe UI",Arial,sans-serif;
+  font-weight:650;
+  color:#173b63;
+  line-height:1.25;
+  letter-spacing:-.015em;
+}
+p,li,label,td,th,input,select,button{
+  font-size:14px;
+  line-height:1.5;
+}
+small,.muted,.metric-foot{
+  font-size:12px;
+  line-height:1.45;
+}
+.sidebar nav .nav{
+  font-size:14px;
+  font-weight:600;
+  letter-spacing:0;
+}
+header h2,.login-card h1{
+  font-weight:700;
+  letter-spacing:-.02em;
+}
+.schedule-matrix{
+  font-size:13px;
+}
+.schedule-matrix th,.schedule-matrix td{
+  font-size:12px;
+  line-height:1.45;
+}
+input,select{
+  min-height:42px;
+  color:#26364a;
+}
+button{
+  font-weight:650;
+}
