@@ -124,3 +124,19 @@ test('Financeiro pode usar folgas progressivas quando esse modelo estiver seleci
  assert.equal(result.rotationErrors.length,0);
  for(const e of employees){const days=result.assignments.filter(a=>a.employee_id===e.id);assert.equal(days.filter(a=>a.day_type==='folga').length,2);}
 });
+
+test('Financeiro alterna grupos 1 a 4 nos domingos e aceita vários colaboradores no mesmo grupo',()=>{
+ const employees=[
+  {id:201,full_name:'Financeiro A',department_id:50,department_name:'Financeiro',schedule_mode:'alternada',weekly_hours:42,weekend_rotation_order:1},
+  {id:202,full_name:'Financeiro B',department_id:50,department_name:'Financeiro',schedule_mode:'alternada',weekly_hours:42,weekend_rotation_order:1},
+  {id:203,full_name:'Financeiro C',department_id:50,department_name:'Financeiro',schedule_mode:'alternada',weekly_hours:42,weekend_rotation_order:2},
+  {id:204,full_name:'Financeiro D',department_id:50,department_name:'Financeiro',weekly_hours:42,weekend_rotation_order:3},
+  {id:205,full_name:'Financeiro E',department_id:50,department_name:'Financeiro',weekly_hours:42,weekend_rotation_order:4}
+ ];
+ const result=generate({start:'2026-12-14',end:'2027-01-10',employees,holidays:[]});
+ assert.equal(result.rotationErrors.length,0);
+ const sundays=['2026-12-20','2026-12-27','2027-01-03','2027-01-10'];
+ const expected=[[201,202],[203],[204],[205]];
+ sundays.forEach((date,i)=>{const working=result.assignments.filter(a=>a.work_date===date&&a.day_type==='trabalho').map(a=>a.employee_id).sort();assert.deepEqual(working,expected[i].slice().sort());});
+ for(const e of employees)for(const monday of ['2026-12-14','2026-12-21','2026-12-28','2027-01-04']){const end=new Date(Date.parse(monday+'T00:00:00Z')+6*86400000).toISOString().slice(0,10);const week=result.assignments.filter(a=>a.employee_id===e.id&&a.work_date>=monday&&a.work_date<=end);assert.equal(week.filter(a=>a.day_type==='trabalho').length,5);assert.equal(week.filter(a=>a.day_type==='folga').length,2);}
+});
