@@ -15,8 +15,8 @@ document.addEventListener('click',async event=>{
   const scheduleId=$('#schedule-select')?.value;
   if(!scheduleId){alert('Selecione uma escala primeiro.');return;}
   const linked=state.employees.filter(e=>e.active&&e.schedule_template_id);
-  if(!confirm('Preencher os dias vazios da escala selecionada usando os modelos vinculados e as regras dos demais colaboradores?\\n\\nModelos vinculados: '+linked.length+' colaborador(es).\\nAs marcações existentes serão preservadas.'))return;
-  button.disabled=true;button.textContent='Preenchendo...';
+  if(!confirm('REGERAR TODA a escala selecionada usando os modelos vinculados e as regras dos colaboradores?\\n\\nModelos vinculados: '+linked.length+' colaborador(es).\\n\\nATENÇÃO: todas as marcações atuais desta escala serão apagadas e recriadas. Alterações manuais serão perdidas.'))return;
+  button.disabled=true;button.textContent='Regerando...';
   try{
     const result=await api('/schedules/'+scheduleId+'/fill-from-models',{method:'POST',body:JSON.stringify({})});
     state.selectedSchedule=String(scheduleId);
@@ -24,14 +24,14 @@ document.addEventListener('click',async event=>{
     await schedules();
     const warnings=result.warnings||[],pending=result.pending||[];
     const details=[
-      'Preenchimento concluído.',
+      'Regeração concluída.',
       'Novas marcações: '+result.inserted,
       'Marcações preservadas: '+result.preserved,
       'Colaboradores com modelo: '+result.templates,
       'Pendências: '+pending.length,
       'Alertas: '+warnings.length,
       '',
-      result.inserted===0?'Nenhuma célula vazia foi encontrada para receber novas marcações.':'As células vazias foram preenchidas sem substituir registros existentes.',
+      'A escala foi reconstruída com base nos modelos e regras atuais.',
       '',
       warnings.length?'ALERTAS:\\n'+warnings.map((w,i)=>(i+1)+'. '+(typeof w==='string'?w:(w.issue||JSON.stringify(w)))).join('\\n'):'Nenhum alerta gerado.',
       pending.length?'\\nPENDÊNCIAS:\\n'+pending.map((p,i)=>(i+1)+'. '+(p.employee?p.employee+': ':'')+(p.reason||p.issue||JSON.stringify(p))).join('\\n'):''
@@ -39,7 +39,7 @@ document.addEventListener('click',async event=>{
     alert(details.join('\\n'));
   }catch(err){
     alert('Não foi possível preencher a escala: '+err.message);
-    button.disabled=false;button.textContent='Preencher escala com modelos vinculados';
+    button.disabled=false;button.textContent='Regerar escala com modelos vinculados';
   }
 });
 async function boot(){
