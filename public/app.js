@@ -22,7 +22,21 @@ document.addEventListener('click',async event=>{
     state.selectedSchedule=String(scheduleId);
     await loadBase();
     await schedules();
-    alert('Preenchimento concluído.\\nNovas marcações: '+result.inserted+'\\nMarcações preservadas: '+result.preserved+'\\nColaboradores com modelo: '+result.templates+'\\nPendências: '+(result.pending||[]).length+'\\nAlertas: '+(result.warnings||[]).length+'\\n\\nConfira a grade e as pendências antes de publicar.');
+    const warnings=result.warnings||[],pending=result.pending||[];
+    const details=[
+      'Preenchimento concluído.',
+      'Novas marcações: '+result.inserted,
+      'Marcações preservadas: '+result.preserved,
+      'Colaboradores com modelo: '+result.templates,
+      'Pendências: '+pending.length,
+      'Alertas: '+warnings.length,
+      '',
+      result.inserted===0?'Nenhuma célula vazia foi encontrada para receber novas marcações.':'As células vazias foram preenchidas sem substituir registros existentes.',
+      '',
+      warnings.length?'ALERTAS:\\n'+warnings.map((w,i)=>(i+1)+'. '+(typeof w==='string'?w:(w.issue||JSON.stringify(w)))).join('\\n'):'Nenhum alerta gerado.',
+      pending.length?'\\nPENDÊNCIAS:\\n'+pending.map((p,i)=>(i+1)+'. '+(p.employee?p.employee+': ':'')+(p.reason||p.issue||JSON.stringify(p))).join('\\n'):''
+    ];
+    alert(details.join('\\n'));
   }catch(err){
     alert('Não foi possível preencher a escala: '+err.message);
     button.disabled=false;button.textContent='Preencher escala com modelos vinculados';
