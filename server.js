@@ -507,17 +507,17 @@ app.post('/api/schedules/:id/fill-from-models', auth, admin, async (req,res)=>{
     const holidays=await client.query('SELECT holiday_date::text,title FROM holidays WHERE holiday_date BETWEEN $1 AND $2',[schedule.start_date,schedule.end_date]);
     const generator=require('./lib/schedule-generator');
     const result=generator.generate({start:schedule.start_date,end:schedule.end_date,employees:employees.rows,holidays:holidays.rows,cycleOrigin:schedule.start_date});
-    let inserted=0, preserved=0;
+    const removed=await client.query('DELETE FROM shift_assignments WHERE schedule_id=$1',[scheduleId]);
+    let inserted=0;
     for(const a of result.assignments){
-      const r=await client.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-        ON CONFLICT(schedule_id,employee_id,work_date) DO NOTHING RETURNING id`,
+      await client.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
         [scheduleId,a.employee_id,a.work_date,a.start_time,a.end_time,a.break_minutes,a.day_type,a.notes]);
-      if(r.rowCount)inserted++;else preserved++;
+      inserted++;
     }
-    await audit(req.user.id,'fill_schedule_from_models','schedule',scheduleId,{inserted,preserved,employees:employees.rowCount,templates:employees.rows.filter(e=>e.schedule_template_id).length});
+    await audit(req.user.id,'regenerate_schedule_from_models','schedule',scheduleId,{inserted,removed:removed.rowCount,employees:employees.rowCount,templates:employees.rows.filter(e=>e.schedule_template_id).length});
     await client.query('COMMIT');
-    res.json({ok:true,inserted,preserved,employees:employees.rowCount,templates:employees.rows.filter(e=>e.schedule_template_id).length,warnings:result.warnings,pending:result.pending});
+    res.json({ok:true,inserted,removed:removed.rowCount,preserved:0,employees:employees.rowCount,templates:employees.rows.filter(e=>e.schedule_template_id).length,warnings:result.warnings,pending:result.pending});
   }catch(e){await client.query('ROLLBACK');res.status(400).json({error:e.message||'Não foi possível preencher a escala.'});}
   finally{client.release();}
 });
