@@ -140,3 +140,15 @@ test('Financeiro alterna grupos 1 a 4 nos domingos e aceita vários colaboradore
  sundays.forEach((date,i)=>{const working=result.assignments.filter(a=>a.work_date===date&&a.day_type==='trabalho').map(a=>a.employee_id).sort();assert.deepEqual(working,expected[i].slice().sort());});
  for(const e of employees)for(const monday of ['2026-12-14','2026-12-21','2026-12-28','2027-01-04']){const end=new Date(Date.parse(monday+'T00:00:00Z')+6*86400000).toISOString().slice(0,10);const week=result.assignments.filter(a=>a.employee_id===e.id&&a.work_date>=monday&&a.work_date<=end);assert.equal(week.filter(a=>a.day_type==='trabalho').length,5);assert.equal(week.filter(a=>a.day_type==='folga').length,2);}
 });
+
+
+test('alerta de sequência informa o intervalo exato de dias consecutivos',()=>{
+ const employees=[{id:301,full_name:'Daniel Freitas',department_id:70,department_name:'Técnica externa',schedule_mode:'propria',weekly_hours:42,cycle_mode:'individual',cycle_start_date:'2026-12-14'}];
+ const previousAssignments=['2026-12-12','2026-12-13'].map(work_date=>({employee_id:301,work_date,day_type:'trabalho'}));
+ const result=generate({start:'2026-12-14',end:'2026-12-18',employees,holidays:[],previousAssignments});
+ const warning=result.streakExceptions.find(x=>x.employee==='Daniel Freitas');
+ assert.equal(warning.max_consecutive_days,7);
+ assert.equal(warning.streak_start,'2026-12-12');
+ assert.equal(warning.streak_end,'2026-12-18');
+ assert.ok(result.warnings.some(x=>x.includes('2026-12-12 a 2026-12-18')));
+});
