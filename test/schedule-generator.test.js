@@ -111,7 +111,7 @@ test('Suporte com seis colaboradores escala dois aos domingos e mantém 5x2',()=
 
 
 test('Financeiro respeita o modelo fixo selecionado em vez de forçar rodízio progressivo',()=>{
- const employees=[{id:101,full_name:'Stefanye',department_id:40,department_name:'Financeiro',schedule_mode:'alternada',weekly_hours:42,cycle_mode:'alternada',schedule_template_id:91,template_rotation_mode:'fixed',template_cycle_days:['folga','folga','trabalho','trabalho','trabalho','trabalho','trabalho'],template_start_time:'08:00:00',template_end_time:'17:00:00',template_break_minutes:60}];
+ const employees=[{id:101,full_name:'Stefanye',department_id:40,department_name:'Financeiro',schedule_mode:'alternada',weekly_hours:42,cycle_mode:'alternada',schedule_template_id:91,weekend_rotation_order:1,template_rotation_mode:'fixed',template_cycle_days:['folga','folga','trabalho','trabalho','trabalho','trabalho','trabalho'],template_start_time:'08:00:00',template_end_time:'17:00:00',template_break_minutes:60}];
  const result=generate({start:'2026-12-14',end:'2026-12-20',employees,holidays:[]});
  assert.deepEqual(result.assignments.map(x=>x.day_type),['folga','folga','trabalho','trabalho','trabalho','trabalho','trabalho']);
  assert.equal(result.rotationErrors.length,0);
