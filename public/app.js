@@ -267,8 +267,9 @@ async function renderScheduleGrid(){
       const cleared=assignments.filter(a=>people.some(p=>String(p.id)===String(a.employee_id)) && dates.some(d=>d.toISOString().slice(0,10)===String(a.work_date).slice(0,10)) && !payload.some(x=>x.employee_id===a.employee_id&&x.work_date===String(a.work_date).slice(0,10)));
       cleared.forEach(a=>payload.push({employee_id:a.employee_id,work_date:String(a.work_date).slice(0,10),day_type:'remover'}));
       if(!payload.length){alert('Não há marcações para salvar.');return;}
-      try{const result=await api('/schedules/'+id+'/assignments/bulk',{method:'POST',body:JSON.stringify({assignments:payload})});alert(result.saved+' marcações processadas com sucesso.');await loadBase();await renderScheduleGrid();}
-      catch(err){alert(err.message);}
+      const saveButton=$('#save-grid');saveButton.disabled=true;saveButton.textContent='Salvando '+payload.length+' marcações...';
+      try{const result=await api('/schedules/'+id+'/assignments/bulk',{method:'POST',body:JSON.stringify({assignments:payload})});if(result.saved!==payload.length)throw new Error('O servidor confirmou '+result.saved+' de '+payload.length+' marcações. Confira antes de sair.');await loadBase();await renderScheduleGrid();alert('Salvamento confirmado: '+result.saved+' marcações gravadas no banco de dados.');}
+      catch(err){alert('Não foi possível salvar. Nenhuma alteração desta operação foi confirmada.\n\n'+err.message);saveButton.disabled=false;saveButton.textContent='Salvar alterações';}
     };
     host.querySelectorAll('.day-select').forEach(sel=>{const a=map.get(sel.dataset.employee+'|'+sel.dataset.date);sel.dataset.initial=a?a.day_type:'';});
   }catch(e){host.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}
