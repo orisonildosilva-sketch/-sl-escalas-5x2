@@ -16,7 +16,7 @@ const PORT = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET;
 
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '10mb' }));
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -38,19 +38,35 @@ function admin(req, res, next) {
 async function audit(userId, action, entity, entityId, details = {}) {
   await pool.query('INSERT INTO audit_logs(user_id,action,entity,entity_id,details) VALUES($1,$2,$3,$4,$5)', [userId, action, entity, entityId || null, JSON.stringify(details)]);
 }
+
+const timekeepingRouter = require('./lib/timekeeping-router');
+app.use('/api/timekeeping', timekeepingRouter({ pool, auth, admin, audit }));
 async function init() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL não configurada.');
   if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error('Configure JWT_SECRET com pelo menos 32 caracteres.');
   const schema = fs.readFileSync(path.join(__dirname, 'database/schema.sql'), 'utf8');
   await pool.query(schema);
+  const timekeepingMigration = fs.readFileSync(path.join(__dirname, 'database/migrations/001_timekeeping.sql'), 'utf8');
+  await pool.query(timekeepingMigration);
+  await pool.query(`CREATE TABLE IF NOT EXISTS system_backups (
+    id BIGSERIAL PRIMARY KEY,
+    label TEXT NOT NULL,
+    data JSONB NOT NULL,
+    record_counts JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_by BIGINT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekly_hours NUMERIC(5,2) NOT NULL DEFAULT 42');
+  await pool.query('ALTER TABLE departments ADD COLUMN IF NOT EXISTS saturday_coverage SMALLINT NOT NULL DEFAULT 1 CHECK (saturday_coverage BETWEEN 0 AND 99)');
+  await pool.query('ALTER TABLE departments ADD COLUMN IF NOT EXISTS sunday_coverage SMALLINT NOT NULL DEFAULT 1 CHECK (sunday_coverage BETWEEN 0 AND 99)');
+  await pool.query("UPDATE departments SET saturday_coverage=0,sunday_coverage=0 WHERE LOWER(name)='dp'");
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_mode TEXT NOT NULL DEFAULT \'alternada\'');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS cycle_start_date DATE');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS schedule_template_id BIGINT REFERENCES schedule_templates(id) ON DELETE SET NULL');
   await pool.query('ALTER TABLE employees ADD COLUMN IF NOT EXISTS weekend_rotation_order SMALLINT');
   await pool.query("ALTER TABLE schedule_templates ADD COLUMN IF NOT EXISTS rotation_mode TEXT NOT NULL DEFAULT 'fixed'");
   await pool.query("ALTER TABLE schedule_templates ADD COLUMN IF NOT EXISTS rotation_anchor_date DATE NOT NULL DEFAULT (DATE_TRUNC('week', CURRENT_DATE)::date)");
-  await pool.query("ALTER TABLE schedule_templates DROP CONSTRAINT IF EXISTS schedule_templates_rotation_mode_check; ALTER TABLE schedule_templates ADD CONSTRAINT schedule_templates_rotation_mode_check CHECK (rotation_mode IN ('fixed','weekend_2x2'))");
+  await pool.query("ALTER TABLE schedule_templates DROP CONSTRAINT IF EXISTS schedule_templates_rotation_mode_check; ALTER TABLE schedule_templates ADD CONSTRAINT schedule_templates_rotation_mode_check CHECK (rotation_mode IN ('fixed','weekend_2x2','progressive_2day'))");
   await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_weekend_rotation_order_check; ALTER TABLE employees ADD CONSTRAINT employees_weekend_rotation_order_check CHECK (weekend_rotation_order IS NULL OR weekend_rotation_order BETWEEN 1 AND 4)");
   await pool.query("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_cycle_mode_check; ALTER TABLE employees ADD CONSTRAINT employees_cycle_mode_check CHECK (cycle_mode IN ('alternada','individual'));");
   await pool.query('UPDATE employees SET weekly_hours=42 WHERE weekly_hours IS NULL');
@@ -79,13 +95,23 @@ async function init() {
       [t[0], JSON.stringify(t[1]), t[2], t[3], t[4], t[5]]
     );
   }
+  await pool.query(
+    `INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes,rotation_mode,rotation_anchor_date)
+     VALUES($1,$2::jsonb,'08:00','17:00',60,$3,'progressive_2day',DATE_TRUNC('week',CURRENT_DATE)::date)
+     ON CONFLICT(name) DO UPDATE SET active=true,rotation_mode='progressive_2day',updated_at=NOW()`,
+    ['Técnica Externa — folgas progressivas 5x2', JSON.stringify(['folga','folga','trabalho','trabalho','trabalho','trabalho','trabalho']), 'Cada técnico folga dois dias consecutivos. O par avança dois dias a cada semana; posição 1 inicia segunda/terça, 2 quarta/quinta, 3 sexta/sábado, 4 domingo/segunda. Exige quatro técnicos com posições únicas.']
+  );
   await pool.query("UPDATE employees SET department_id=(SELECT id FROM departments WHERE name='Suporte') WHERE full_name='Ana Lais' AND department_id=(SELECT id FROM departments WHERE name='Escritório - Iguatu')");
   if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
-    const exists = await pool.query('SELECT id FROM users WHERE email=$1', [process.env.ADMIN_EMAIL.toLowerCase()]);
+    const email = process.env.ADMIN_EMAIL.trim().toLowerCase();
+    const hash = await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
+    const exists = await pool.query('SELECT id FROM users WHERE email=$1', [email]);
     if (!exists.rowCount) {
-      const hash = await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
-      await pool.query('INSERT INTO users(email,password_hash,role) VALUES($1,$2,$3)', [process.env.ADMIN_EMAIL.toLowerCase(), hash, 'admin']);
+      await pool.query('INSERT INTO users(email,password_hash,role) VALUES($1,$2,$3)', [email, hash, 'admin']);
       console.log('Conta administrativa inicial criada.');
+    } else {
+      await pool.query("UPDATE users SET password_hash=$1, role='admin' WHERE email=$2", [hash, email]);
+      console.log('Credenciais e perfil da conta administrativa sincronizados com as variáveis ADMIN do ambiente.');
     }
   }
 }
@@ -118,6 +144,20 @@ app.post('/api/departments', auth, admin, async (req, res) => {
     await audit(req.user.id, 'create', 'department', r.rows[0].id, r.rows[0]);
     res.status(201).json(r.rows[0]);
   } catch (e) { res.status(409).json({ error: 'Setor já cadastrado ou dados inválidos.' }); }
+});
+app.patch('/api/departments/:id/coverage', auth, admin, async (req,res) => {
+  const id=Number(req.params.id);
+  const saturday=Number(req.body.saturday_coverage), sunday=Number(req.body.sunday_coverage);
+  if(!Number.isInteger(id)||id<=0)return res.status(400).json({error:'Setor inválido.'});
+  if(!Number.isInteger(saturday)||!Number.isInteger(sunday)||saturday<0||saturday>99||sunday<0||sunday>99)
+    return res.status(400).json({error:'Informe quantidades inteiras entre 0 e 99.'});
+  const found=await pool.query('SELECT name FROM departments WHERE id=$1',[id]);
+  if(!found.rowCount)return res.status(404).json({error:'Setor não encontrado.'});
+  if(String(found.rows[0].name).trim().toLocaleLowerCase('pt-BR')==='dp'&&(saturday!==0||sunday!==0))
+    return res.status(400).json({error:'O DP foi definido sem cobertura aos sábados e domingos.'});
+  const r=await pool.query('UPDATE departments SET saturday_coverage=$1,sunday_coverage=$2 WHERE id=$3 RETURNING *',[saturday,sunday,id]);
+  await audit(req.user.id,'update_weekend_coverage','department',id,{saturday_coverage:saturday,sunday_coverage:sunday});
+  res.json(r.rows[0]);
 });
 app.delete('/api/departments/:id', auth, admin, async (req, res) => {
   const id = Number(req.params.id);
@@ -341,62 +381,78 @@ app.post('/api/schedules/:id/assignments', auth, admin, async (req, res) => {
 app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) => {
   const scheduleId = Number(req.params.id);
   const items = Array.isArray(req.body.assignments) ? req.body.assignments : [];
-  if (!Number.isInteger(scheduleId) || !items.length || items.length > 2000) {
-    return res.status(400).json({ error: 'Envie uma escala e até 2.000 marcações.' });
+  if (!Number.isInteger(scheduleId) || scheduleId <= 0 || !items.length || items.length > 20000) {
+    return res.status(400).json({ error: 'Envie uma escala válida e até 20.000 marcações.' });
   }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const schedule = await client.query('SELECT start_date::text AS start_date,end_date::text AS end_date FROM schedules WHERE id=$1 FOR UPDATE', [scheduleId]);
-    if (!schedule.rowCount) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Escala não encontrada.' });
-    }
-    const start = String(schedule.rows[0].start_date).slice(0,10);
-    const end = String(schedule.rows[0].end_date).slice(0,10);
-    for (const item of items) {
+    if (!schedule.rowCount) throw new Error('Escala não encontrada.');
+    const startDate = String(schedule.rows[0].start_date).slice(0,10);
+    const endDate = String(schedule.rows[0].end_date).slice(0,10);
+    const allowed = new Set(['trabalho','folga','feriado','extra','ferias','plantao','pendente','falta','atestado','remover']);
+    const employeeIds = new Set();
+    const uniqueKeys = new Set();
+    const rows = [];
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index] || {};
       const employeeId = Number(item.employee_id);
       const date = String(item.work_date || '');
-      const kind = ['trabalho','folga','feriado','extra','ferias','plantao','pendente','falta','atestado','remover'].includes(item.day_type) ? item.day_type : null;
-      const validDateFormat = /^\d{4}-\d{2}-\d{2}$/.test(date);
-      const parsedDate = validDateFormat ? new Date(date + 'T00:00:00.000Z') : null;
-      const validCalendarDate = !!parsedDate && !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0,10) === date;
-      if (!Number.isInteger(employeeId)) {
-        throw new Error('Marcação ' + (items.indexOf(item)+1) + ': colaborador inválido (' + String(item.employee_id) + ').');
-      }
-      if (!validCalendarDate) {
-        throw new Error('Marcação ' + (items.indexOf(item)+1) + ': data inválida (' + date + ').');
-      }
-      if (date < start || date > end) {
-        throw new Error('Marcação ' + (items.indexOf(item)+1) + ': a data ' + date + ' está fora do período ' + start + ' a ' + end + '.');
-      }
-      if (!kind) {
-        throw new Error('Marcação ' + (items.indexOf(item)+1) + ': tipo de marcação inválido (' + String(item.day_type) + ').');
-      }
-      const employee = await client.query('SELECT id FROM employees WHERE id=$1 AND active=true', [employeeId]);
-      if (!employee.rowCount) throw new Error('Um colaborador selecionado não está ativo ou não existe.');
-      if (kind === 'remover') {
-        await client.query('DELETE FROM shift_assignments WHERE schedule_id=$1 AND employee_id=$2 AND work_date=$3', [scheduleId, employeeId, date]);
-      } else {
-        await client.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-          ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET
-            start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,
-            break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes`,
-          [scheduleId, employeeId, date, ['trabalho','extra','plantao'].includes(kind) ? (item.start_time || '08:00') : null,
-            ['trabalho','extra','plantao'].includes(kind) ? (item.end_time || '17:00') : null,
-            Number(item.break_minutes ?? 60), kind, item.notes || null]);
-      }
+      const kind = String(item.day_type || '');
+      const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T00:00:00.000Z') : null;
+      if (!Number.isInteger(employeeId) || employeeId <= 0) throw new Error('Marcação ' + (index+1) + ': colaborador inválido.');
+      if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0,10) !== date) throw new Error('Marcação ' + (index+1) + ': data inválida (' + date + ').');
+      if (date < startDate || date > endDate) throw new Error('Marcação ' + (index+1) + ': data fora do período da escala.');
+      if (!allowed.has(kind)) throw new Error('Marcação ' + (index+1) + ': tipo inválido.');
+      const key = employeeId + '|' + date;
+      if (uniqueKeys.has(key)) throw new Error('Há marcações duplicadas para o mesmo colaborador e dia (' + date + ').');
+      uniqueKeys.add(key);
+      employeeIds.add(employeeId);
+      const hasShift = ['trabalho','extra','plantao'].includes(kind);
+      const breakMinutes = Number(item.break_minutes ?? 60);
+      if (!Number.isInteger(breakMinutes) || breakMinutes < 0 || breakMinutes > 1440) throw new Error('Marcação ' + (index+1) + ': intervalo inválido.');
+      rows.push({
+        employee_id: employeeId, work_date: date, day_type: kind,
+        start_time: hasShift ? String(item.start_time || '08:00') : null,
+        end_time: hasShift ? String(item.end_time || '17:00') : null,
+        break_minutes: breakMinutes, notes: item.notes == null ? null : String(item.notes)
+      });
     }
-    await audit(req.user.id, 'bulk_upsert', 'shift_assignment', scheduleId, { count: items.length });
+    const activeEmployees = await client.query('SELECT id FROM employees WHERE active=true AND id=ANY($1::bigint[])', [[...employeeIds]]);
+    const activeIds = new Set(activeEmployees.rows.map(row => Number(row.id)));
+    const missing = [...employeeIds].filter(id => !activeIds.has(id));
+    if (missing.length) throw new Error('Colaborador inativo ou inexistente: ' + missing.join(', ') + '.');
+    const removals = rows.filter(row => row.day_type === 'remover');
+    if (removals.length) {
+      await client.query(
+        'DELETE FROM shift_assignments a USING unnest($1::bigint[],$2::date[]) AS x(employee_id,work_date) WHERE a.schedule_id=$3 AND a.employee_id=x.employee_id AND a.work_date=x.work_date',
+        [removals.map(x=>x.employee_id), removals.map(x=>x.work_date), scheduleId]
+      );
+    }
+    const writes = rows.filter(row => row.day_type !== 'remover');
+    if (writes.length) {
+      await client.query(
+        `INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
+         SELECT $1,x.employee_id,x.work_date,
+           NULLIF(x.start_time,'')::time,NULLIF(x.end_time,'')::time,
+           x.break_minutes,x.day_type,x.notes
+         FROM unnest($2::bigint[],$3::date[],$4::text[],$5::text[],$6::integer[],$7::text[],$8::text[])
+         AS x(employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
+         ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET
+           start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,
+           break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes`,
+        [scheduleId,writes.map(x=>x.employee_id),writes.map(x=>x.work_date),writes.map(x=>x.start_time||''),writes.map(x=>x.end_time||''),writes.map(x=>x.break_minutes),writes.map(x=>x.day_type),writes.map(x=>x.notes)]
+      );
+    }
+    await audit(req.user.id, 'bulk_upsert', 'shift_assignment', scheduleId, { count: items.length, inserted_or_updated: writes.length, removed: removals.length });
     await client.query('COMMIT');
-    res.json({ saved: items.length });
+    res.json({ saved: items.length, written: writes.length, removed: removals.length, confirmed: true });
   } catch (e) {
     await client.query('ROLLBACK');
-    res.status(400).json({ error: e.message || 'Não foi possível salvar a grade.' });
+    res.status(400).json({ error: e.message || 'Não foi possível salvar a grade. Nenhuma alteração foi confirmada.' });
   } finally { client.release(); }
 });
-
 app.post('/api/schedules/:id/reset', auth, admin, async (req,res)=>{
   const scheduleId=Number(req.params.id);
   const employeeId=req.body.employee_id==null?null:Number(req.body.employee_id);
@@ -479,17 +535,17 @@ app.post('/api/schedules/:id/fill-from-models', auth, admin, async (req,res)=>{
     const holidays=await client.query('SELECT holiday_date::text,title FROM holidays WHERE holiday_date BETWEEN $1 AND $2',[schedule.start_date,schedule.end_date]);
     const generator=require('./lib/schedule-generator');
     const result=generator.generate({start:schedule.start_date,end:schedule.end_date,employees:employees.rows,holidays:holidays.rows,cycleOrigin:schedule.start_date});
-    let inserted=0, preserved=0;
+    const removed=await client.query('DELETE FROM shift_assignments WHERE schedule_id=$1',[scheduleId]);
+    let inserted=0;
     for(const a of result.assignments){
-      const r=await client.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-        ON CONFLICT(schedule_id,employee_id,work_date) DO NOTHING RETURNING id`,
+      await client.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
         [scheduleId,a.employee_id,a.work_date,a.start_time,a.end_time,a.break_minutes,a.day_type,a.notes]);
-      if(r.rowCount)inserted++;else preserved++;
+      inserted++;
     }
-    await audit(req.user.id,'fill_schedule_from_models','schedule',scheduleId,{inserted,preserved,employees:employees.rowCount,templates:employees.rows.filter(e=>e.schedule_template_id).length});
+    await audit(req.user.id,'regenerate_schedule_from_models','schedule',scheduleId,{inserted,removed:removed.rowCount,employees:employees.rowCount,templates:employees.rows.filter(e=>e.schedule_template_id).length});
     await client.query('COMMIT');
-    res.json({ok:true,inserted,preserved,employees:employees.rowCount,templates:employees.rows.filter(e=>e.schedule_template_id).length,warnings:result.warnings,pending:result.pending});
+    res.json({ok:true,inserted,removed:removed.rowCount,preserved:0,employees:employees.rowCount,templates:employees.rows.filter(e=>e.schedule_template_id).length,warnings:result.warnings,pending:result.pending});
   }catch(e){await client.query('ROLLBACK');res.status(400).json({error:e.message||'Não foi possível preencher a escala.'});}
   finally{client.release();}
 });
@@ -509,7 +565,7 @@ app.post('/api/schedule-templates', auth, admin, async (req,res)=>{
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(end)||!Number.isInteger(breakMinutes)||breakMinutes<0||breakMinutes>240)
     return res.status(400).json({error:'Confira os horários e o intervalo do modelo.'});
   try{
-    const r=await pool.query(`INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes,rotation_mode,rotation_anchor_date) VALUES($1,$2::jsonb,$3,$4,$5,$6,$7,COALESCE($8::date,DATE_TRUNC('week',CURRENT_DATE)::date)) RETURNING *`,[name,JSON.stringify(days),start,end,breakMinutes,req.body.notes||null,req.body.rotation_mode==='weekend_2x2'?'weekend_2x2':'fixed',req.body.rotation_anchor_date||null]);
+    const r=await pool.query(`INSERT INTO schedule_templates(name,cycle_days,start_time,end_time,break_minutes,notes,rotation_mode,rotation_anchor_date) VALUES($1,$2::jsonb,$3,$4,$5,$6,$7,COALESCE($8::date,DATE_TRUNC('week',CURRENT_DATE)::date)) RETURNING *`,[name,JSON.stringify(days),start,end,breakMinutes,req.body.notes||null,['weekend_2x2','progressive_2day'].includes(req.body.rotation_mode)?req.body.rotation_mode:'fixed',req.body.rotation_anchor_date||null]);
     await audit(req.user.id,'create','schedule_template',r.rows[0].id,r.rows[0]);res.status(201).json(r.rows[0]);
   }catch(e){res.status(409).json({error:'Já existe um modelo com esse nome ou os dados são inválidos.'});}
 });
@@ -537,12 +593,15 @@ app.patch('/api/employees/:id/template', auth, admin, async (req,res)=>{
   if(templateId!==null){
     const t=await pool.query('SELECT id,rotation_mode FROM schedule_templates WHERE id=$1 AND active=true',[templateId]);
     if(!t.rowCount)return res.status(404).json({error:'Modelo não encontrado.'});
-    if(t.rows[0].rotation_mode==='weekend_2x2'){const owner=await pool.query('SELECT d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.id=$1',[req.params.id]);if(!owner.rowCount)return res.status(404).json({error:'Colaborador não encontrado.'});if(!['técnica externa','técnica externa reversa'].includes(String(owner.rows[0].department_name||'').trim().toLocaleLowerCase('pt-BR')))return res.status(400).json({error:'O rodízio de posições 1 a 4 é exclusivo da Técnica Externa (incluindo Técnica Externa Reversa).'});if(rotationOrder===null)return res.status(400).json({error:'Defina a posição do técnico no rodízio (1 a 4).'});}
-    if(t.rows[0].rotation_mode!=='weekend_2x2'&&rotationOrder!==null)return res.status(400).json({error:'Posição de rodízio só é usada no modelo 2x2.'});
+    const owner=await pool.query('SELECT d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.id=$1',[req.params.id]);if(!owner.rowCount)return res.status(404).json({error:'Colaborador não encontrado.'});const department=String(owner.rows[0].department_name||'').trim().toLocaleLowerCase('pt-BR');const isTech=['técnica externa','técnica externa reversa'].includes(department);const isFinance=department==='financeiro';if(t.rows[0].rotation_mode==='weekend_2x2'&&!isTech)return res.status(400).json({error:'O rodízio 2x2 é exclusivo da Técnica Externa.'});if(t.rows[0].rotation_mode==='progressive_2day'&&!isTech&&!isFinance)return res.status(400).json({error:'Folgas progressivas estão disponíveis para Financeiro e Técnica Externa.'});if(isTech&&['weekend_2x2','progressive_2day'].includes(t.rows[0].rotation_mode)&&rotationOrder===null)return res.status(400).json({error:'Defina a posição do técnico no rodízio (1 a 4).'});
     if(rotationOrder!==null){
-      const duplicate=await pool.query('SELECT id,full_name FROM employees WHERE id<>$1 AND department_id=(SELECT department_id FROM employees WHERE id=$1) AND schedule_template_id=$2 AND weekend_rotation_order=$3 AND active=true',[req.params.id,templateId,rotationOrder]);
-      if(duplicate.rowCount)return res.status(409).json({error:'Esta posição já está atribuída a '+duplicate.rows[0].full_name+'.'});
+      const owner=await pool.query('SELECT d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.id=$1',[req.params.id]);
+      const isFinance=String(owner.rows[0]?.department_name||'').trim().toLocaleLowerCase('pt-BR')==='financeiro';
+      if(!isFinance){const duplicate=await pool.query('SELECT id,full_name FROM employees WHERE id<>$1 AND department_id=(SELECT department_id FROM employees WHERE id=$1) AND schedule_template_id=$2 AND weekend_rotation_order=$3 AND active=true',[req.params.id,templateId,rotationOrder]);if(duplicate.rowCount)return res.status(409).json({error:'Esta posição já está atribuída a '+duplicate.rows[0].full_name+'.'});}
     }
+  } else if(rotationOrder!==null){
+    const owner=await pool.query('SELECT d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id=e.department_id WHERE e.id=$1',[req.params.id]);
+    if(String(owner.rows[0]?.department_name||'').trim().toLocaleLowerCase('pt-BR')!=='financeiro')return res.status(400).json({error:'Grupo de domingo sem modelo só é permitido no Financeiro.'});
   }
   const r=await pool.query('UPDATE employees SET schedule_template_id=$1,weekend_rotation_order=$2 WHERE id=$3 RETURNING id,full_name,schedule_template_id,weekend_rotation_order',[templateId,rotationOrder,req.params.id]);
   if(!r.rowCount)return res.status(404).json({error:'Colaborador não encontrado.'});
@@ -555,6 +614,68 @@ app.post('/api/swaps', auth, admin, async (req, res) => {
   await audit(req.user.id, 'create', 'swap_request', r.rows[0].id, r.rows[0]);
   res.status(201).json(r.rows[0]);
 });
+
+const BACKUP_TABLES=['departments','schedule_templates','employees','users','holidays','schedules','shift_assignments','swap_requests','audit_logs','time_punches','time_punch_corrections','leave_requests','timekeeping_settings'];
+app.get('/api/backups',auth,admin,async(_req,res)=>{
+ const r=await pool.query('SELECT id,label,record_counts,created_at,created_by FROM system_backups ORDER BY created_at DESC LIMIT 100');
+ res.json(r.rows);
+});
+app.post('/api/backups',auth,admin,async(req,res)=>{
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const data={},counts={};
+  for(const table of BACKUP_TABLES){
+   const r=await client.query('SELECT * FROM '+table+' ORDER BY id');
+   data[table]=r.rows;counts[table]=r.rowCount;
+  }
+  const label=String(req.body.label||'Backup manual').slice(0,120);
+  const saved=await client.query('INSERT INTO system_backups(label,data,record_counts,created_by) VALUES($1,$2::jsonb,$3::jsonb,$4) RETURNING id,label,record_counts,created_at,created_by',[label,JSON.stringify(data),JSON.stringify(counts),req.user.id]);
+  await client.query('COMMIT');
+  res.status(201).json(saved.rows[0]);
+ }catch(e){await client.query('ROLLBACK');res.status(500).json({error:'Não foi possível criar o backup: '+e.message});}
+ finally{client.release();}
+});
+app.delete('/api/backups/:id',auth,admin,async(req,res)=>{
+ const id=Number(req.params.id);
+ if(!Number.isInteger(id)||id<=0)return res.status(400).json({error:'Backup inválido.'});
+ const r=await pool.query('DELETE FROM system_backups WHERE id=$1 RETURNING id,label',[id]);
+ if(!r.rowCount)return res.status(404).json({error:'Backup não encontrado.'});
+ await audit(req.user.id,'delete','system_backup',id,{label:r.rows[0].label});
+ res.json({ok:true,message:'Backup #'+id+' excluído com sucesso.'});
+});
+app.get('/api/backups/:id/download',auth,admin,async(req,res)=>{
+ const r=await pool.query('SELECT id,label,data,record_counts,created_at FROM system_backups WHERE id=$1',[req.params.id]);
+ if(!r.rowCount)return res.status(404).json({error:'Backup não encontrado.'});
+ const b=r.rows[0],payload={product:'SL Escalas 5x2',format_version:1,backup_id:b.id,label:b.label,created_at:b.created_at,record_counts:b.record_counts,data:b.data};
+ res.setHeader('Content-Type','application/json; charset=utf-8');
+ res.setHeader('Content-Disposition','attachment; filename="sl-escalas-backup-'+b.id+'.json"');
+ res.send(JSON.stringify(payload,null,2));
+});
+app.post('/api/backups/:id/restore',auth,admin,async(req,res)=>{
+ if(req.body.confirm!==true)return res.status(400).json({error:'Confirme a restauração.'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const found=await client.query('SELECT data,record_counts FROM system_backups WHERE id=$1 FOR SHARE',[req.params.id]);
+  if(!found.rowCount)throw new Error('Backup não encontrado.');
+  const data=found.rows[0].data;
+  for(const table of BACKUP_TABLES)if(!Array.isArray(data[table]))throw new Error('Backup inválido ou incompleto: '+table+'.');
+  await client.query('TRUNCATE '+BACKUP_TABLES.join(',')+' RESTART IDENTITY CASCADE');
+  for(const table of BACKUP_TABLES){
+   const rows=data[table];
+   if(rows.length)await client.query('INSERT INTO '+table+' SELECT * FROM json_populate_recordset(NULL::'+table+',$1::json)',[JSON.stringify(rows)]);
+  }
+  for(const table of BACKUP_TABLES){
+   const seq=await client.query('SELECT pg_get_serial_sequence($1,\'id\') AS seq',[table]);
+   if(seq.rows[0].seq){const max=await client.query('SELECT COALESCE(MAX(id),0)::bigint AS max,COUNT(*)::int AS n FROM '+table);await client.query('SELECT setval($1,$2,$3)',[seq.rows[0].seq,Math.max(1,Number(max.rows[0].max)),Number(max.rows[0].n)>0]);}
+  }
+  await client.query('COMMIT');
+  res.json({ok:true,record_counts:found.rows[0].record_counts,message:'Restauração concluída. Os dados atuais foram substituídos pelos dados do backup.'});
+ }catch(e){await client.query('ROLLBACK');res.status(400).json({error:'Restauração cancelada: '+e.message});}
+ finally{client.release();}
+});
+
 app.get('/api/audit', auth, admin, async (_req, res) => {
   const r = await pool.query('SELECT a.*,u.email FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 200');
   res.json(r.rows);
