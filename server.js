@@ -16,7 +16,7 @@ const PORT = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET;
 
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '10mb' }));
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -377,62 +377,78 @@ app.post('/api/schedules/:id/assignments', auth, admin, async (req, res) => {
 app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) => {
   const scheduleId = Number(req.params.id);
   const items = Array.isArray(req.body.assignments) ? req.body.assignments : [];
-  if (!Number.isInteger(scheduleId) || !items.length || items.length > 20000) {
-    return res.status(400).json({ error: 'Envie uma escala e até 20.000 marcações.' });
+  if (!Number.isInteger(scheduleId) || scheduleId <= 0 || !items.length || items.length > 20000) {
+    return res.status(400).json({ error: 'Envie uma escala válida e até 20.000 marcações.' });
   }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const schedule = await client.query('SELECT start_date::text AS start_date,end_date::text AS end_date FROM schedules WHERE id=$1 FOR UPDATE', [scheduleId]);
-    if (!schedule.rowCount) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Escala não encontrada.' });
-    }
-    const start = String(schedule.rows[0].start_date).slice(0,10);
-    const end = String(schedule.rows[0].end_date).slice(0,10);
-    for (const item of items) {
+    if (!schedule.rowCount) throw new Error('Escala não encontrada.');
+    const startDate = String(schedule.rows[0].start_date).slice(0,10);
+    const endDate = String(schedule.rows[0].end_date).slice(0,10);
+    const allowed = new Set(['trabalho','folga','feriado','extra','ferias','plantao','pendente','falta','atestado','remover']);
+    const employeeIds = new Set();
+    const uniqueKeys = new Set();
+    const rows = [];
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index] || {};
       const employeeId = Number(item.employee_id);
       const date = String(item.work_date || '');
-      const kind = ['trabalho','folga','feriado','extra','ferias','plantao','pendente','falta','atestado','remover'].includes(item.day_type) ? item.day_type : null;
-      const validDateFormat = /^\d{4}-\d{2}-\d{2}$/.test(date);
-      const parsedDate = validDateFormat ? new Date(date + 'T00:00:00.000Z') : null;
-      const validCalendarDate = !!parsedDate && !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0,10) === date;
-      if (!Number.isInteger(employeeId)) {
-        throw new Error('Marcação ' + (items.indexOf(item)+1) + ': colaborador inválido (' + String(item.employee_id) + ').');
-      }
-      if (!validCalendarDate) {
-        throw new Error('Marcação ' + (items.indexOf(item)+1) + ': data inválida (' + date + ').');
-      }
-      if (date < start || date > end) {
-        throw new Error('Marcação ' + (items.indexOf(item)+1) + ': a data ' + date + ' está fora do período ' + start + ' a ' + end + '.');
-      }
-      if (!kind) {
-        throw new Error('Marcação ' + (items.indexOf(item)+1) + ': tipo de marcação inválido (' + String(item.day_type) + ').');
-      }
-      const employee = await client.query('SELECT id FROM employees WHERE id=$1 AND active=true', [employeeId]);
-      if (!employee.rowCount) throw new Error('Um colaborador selecionado não está ativo ou não existe.');
-      if (kind === 'remover') {
-        await client.query('DELETE FROM shift_assignments WHERE schedule_id=$1 AND employee_id=$2 AND work_date=$3', [scheduleId, employeeId, date]);
-      } else {
-        await client.query(`INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-          ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET
-            start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,
-            break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes`,
-          [scheduleId, employeeId, date, ['trabalho','extra','plantao'].includes(kind) ? (item.start_time || '08:00') : null,
-            ['trabalho','extra','plantao'].includes(kind) ? (item.end_time || '17:00') : null,
-            Number(item.break_minutes ?? 60), kind, item.notes || null]);
-      }
+      const kind = String(item.day_type || '');
+      const parsed = /^\\d{4}-\\d{2}-\\d{2}$/.test(date) ? new Date(date + 'T00:00:00.000Z') : null;
+      if (!Number.isInteger(employeeId) || employeeId <= 0) throw new Error('Marcação ' + (index+1) + ': colaborador inválido.');
+      if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0,10) !== date) throw new Error('Marcação ' + (index+1) + ': data inválida (' + date + ').');
+      if (date < startDate || date > endDate) throw new Error('Marcação ' + (index+1) + ': data fora do período da escala.');
+      if (!allowed.has(kind)) throw new Error('Marcação ' + (index+1) + ': tipo inválido.');
+      const key = employeeId + '|' + date;
+      if (uniqueKeys.has(key)) throw new Error('Há marcações duplicadas para o mesmo colaborador e dia (' + date + ').');
+      uniqueKeys.add(key);
+      employeeIds.add(employeeId);
+      const hasShift = ['trabalho','extra','plantao'].includes(kind);
+      const breakMinutes = Number(item.break_minutes ?? 60);
+      if (!Number.isInteger(breakMinutes) || breakMinutes < 0 || breakMinutes > 1440) throw new Error('Marcação ' + (index+1) + ': intervalo inválido.');
+      rows.push({
+        employee_id: employeeId, work_date: date, day_type: kind,
+        start_time: hasShift ? String(item.start_time || '08:00') : null,
+        end_time: hasShift ? String(item.end_time || '17:00') : null,
+        break_minutes: breakMinutes, notes: item.notes == null ? null : String(item.notes)
+      });
     }
-    await audit(req.user.id, 'bulk_upsert', 'shift_assignment', scheduleId, { count: items.length });
+    const activeEmployees = await client.query('SELECT id FROM employees WHERE active=true AND id=ANY($1::bigint[])', [[...employeeIds]]);
+    const activeIds = new Set(activeEmployees.rows.map(row => Number(row.id)));
+    const missing = [...employeeIds].filter(id => !activeIds.has(id));
+    if (missing.length) throw new Error('Colaborador inativo ou inexistente: ' + missing.join(', ') + '.');
+    const removals = rows.filter(row => row.day_type === 'remover');
+    if (removals.length) {
+      await client.query(
+        'DELETE FROM shift_assignments a USING unnest($1::bigint[],$2::date[]) AS x(employee_id,work_date) WHERE a.schedule_id=$3 AND a.employee_id=x.employee_id AND a.work_date=x.work_date',
+        [removals.map(x=>x.employee_id), removals.map(x=>x.work_date), scheduleId]
+      );
+    }
+    const writes = rows.filter(row => row.day_type !== 'remover');
+    if (writes.length) {
+      await client.query(
+        `INSERT INTO shift_assignments(schedule_id,employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
+         SELECT $1,x.employee_id,x.work_date,
+           NULLIF(x.start_time,'')::time,NULLIF(x.end_time,'')::time,
+           x.break_minutes,x.day_type,x.notes
+         FROM unnest($2::bigint[],$3::date[],$4::text[],$5::text[],$6::integer[],$7::text[],$8::text[])
+         AS x(employee_id,work_date,start_time,end_time,break_minutes,day_type,notes)
+         ON CONFLICT(schedule_id,employee_id,work_date) DO UPDATE SET
+           start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,
+           break_minutes=EXCLUDED.break_minutes,day_type=EXCLUDED.day_type,notes=EXCLUDED.notes`,
+        [scheduleId,writes.map(x=>x.employee_id),writes.map(x=>x.work_date),writes.map(x=>x.start_time||''),writes.map(x=>x.end_time||''),writes.map(x=>x.break_minutes),writes.map(x=>x.day_type),writes.map(x=>x.notes)]
+      );
+    }
+    await audit(req.user.id, 'bulk_upsert', 'shift_assignment', scheduleId, { count: items.length, inserted_or_updated: writes.length, removed: removals.length });
     await client.query('COMMIT');
-    res.json({ saved: items.length });
+    res.json({ saved: items.length, written: writes.length, removed: removals.length, confirmed: true });
   } catch (e) {
     await client.query('ROLLBACK');
-    res.status(400).json({ error: e.message || 'Não foi possível salvar a grade.' });
+    res.status(400).json({ error: e.message || 'Não foi possível salvar a grade. Nenhuma alteração foi confirmada.' });
   } finally { client.release(); }
 });
-
 app.post('/api/schedules/:id/reset', auth, admin, async (req,res)=>{
   const scheduleId=Number(req.params.id);
   const employeeId=req.body.employee_id==null?null:Number(req.body.employee_id);
