@@ -44,6 +44,14 @@ app.use('/api/timekeeping', timekeepingRouter({ pool, auth, admin, audit }));
 async function init() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL não configurada.');
   if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error('Configure JWT_SECRET com pelo menos 32 caracteres.');
+  await pool.query(`CREATE TABLE IF NOT EXISTS system_backups (
+    id BIGSERIAL PRIMARY KEY,
+    label TEXT NOT NULL,
+    data JSONB NOT NULL,
+    record_counts JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
   const schema = fs.readFileSync(path.join(__dirname, 'database/schema.sql'), 'utf8');
   await pool.query(schema);
   const timekeepingMigration = fs.readFileSync(path.join(__dirname, 'database/migrations/001_timekeeping.sql'), 'utf8');
@@ -586,6 +594,60 @@ app.post('/api/swaps', auth, admin, async (req, res) => {
   await audit(req.user.id, 'create', 'swap_request', r.rows[0].id, r.rows[0]);
   res.status(201).json(r.rows[0]);
 });
+
+const BACKUP_TABLES=['departments','schedule_templates','employees','users','holidays','schedules','shift_assignments','swap_requests','audit_logs','time_punches','time_punch_corrections','leave_requests','timekeeping_settings'];
+app.get('/api/backups',auth,admin,async(_req,res)=>{
+ const r=await pool.query('SELECT id,label,record_counts,created_at,created_by FROM system_backups ORDER BY created_at DESC LIMIT 100');
+ res.json(r.rows);
+});
+app.post('/api/backups',auth,admin,async(req,res)=>{
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const data={},counts={};
+  for(const table of BACKUP_TABLES){
+   const r=await client.query('SELECT * FROM '+table+' ORDER BY id');
+   data[table]=r.rows;counts[table]=r.rowCount;
+  }
+  const label=String(req.body.label||'Backup manual').slice(0,120);
+  const saved=await client.query('INSERT INTO system_backups(label,data,record_counts,created_by) VALUES($1,$2::jsonb,$3::jsonb,$4) RETURNING id,label,record_counts,created_at,created_by',[label,JSON.stringify(data),JSON.stringify(counts),req.user.id]);
+  await client.query('COMMIT');
+  res.status(201).json(saved.rows[0]);
+ }catch(e){await client.query('ROLLBACK');res.status(500).json({error:'Não foi possível criar o backup: '+e.message});}
+ finally{client.release();}
+});
+app.get('/api/backups/:id/download',auth,admin,async(req,res)=>{
+ const r=await pool.query('SELECT id,label,data,record_counts,created_at FROM system_backups WHERE id=$1',[req.params.id]);
+ if(!r.rowCount)return res.status(404).json({error:'Backup não encontrado.'});
+ const b=r.rows[0],payload={product:'SL Escalas 5x2',format_version:1,backup_id:b.id,label:b.label,created_at:b.created_at,record_counts:b.record_counts,data:b.data};
+ res.setHeader('Content-Type','application/json; charset=utf-8');
+ res.setHeader('Content-Disposition','attachment; filename="sl-escalas-backup-'+b.id+'.json"');
+ res.send(JSON.stringify(payload,null,2));
+});
+app.post('/api/backups/:id/restore',auth,admin,async(req,res)=>{
+ if(req.body.confirm!==true)return res.status(400).json({error:'Confirme a restauração.'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const found=await client.query('SELECT data,record_counts FROM system_backups WHERE id=$1 FOR SHARE',[req.params.id]);
+  if(!found.rowCount)throw new Error('Backup não encontrado.');
+  const data=found.rows[0].data;
+  for(const table of BACKUP_TABLES)if(!Array.isArray(data[table]))throw new Error('Backup inválido ou incompleto: '+table+'.');
+  await client.query('TRUNCATE '+BACKUP_TABLES.join(',')+' RESTART IDENTITY CASCADE');
+  for(const table of BACKUP_TABLES){
+   const rows=data[table];
+   if(rows.length)await client.query('INSERT INTO '+table+' SELECT * FROM json_populate_recordset(NULL::'+table+',$1::json)',[JSON.stringify(rows)]);
+  }
+  for(const table of BACKUP_TABLES){
+   const seq=await client.query('SELECT pg_get_serial_sequence($1,\'id\') AS seq',[table]);
+   if(seq.rows[0].seq){const max=await client.query('SELECT COALESCE(MAX(id),0)::bigint AS max,COUNT(*)::int AS n FROM '+table);await client.query('SELECT setval($1,$2,$3)',[seq.rows[0].seq,Math.max(1,Number(max.rows[0].max)),Number(max.rows[0].n)>0]);}
+  }
+  await client.query('COMMIT');
+  res.json({ok:true,record_counts:found.rows[0].record_counts,message:'Restauração concluída. Os dados atuais foram substituídos pelos dados do backup.'});
+ }catch(e){await client.query('ROLLBACK');res.status(400).json({error:'Restauração cancelada: '+e.message});}
+ finally{client.release();}
+});
+
 app.get('/api/audit', auth, admin, async (_req, res) => {
   const r = await pool.query('SELECT a.*,u.email FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 200');
   res.json(r.rows);
