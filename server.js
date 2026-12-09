@@ -396,7 +396,7 @@ app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) =>
       const employeeId = Number(item.employee_id);
       const date = String(item.work_date || '');
       const kind = String(item.day_type || '');
-      const parsed = /^\\d{4}-\\d{2}-\\d{2}$/.test(date) ? new Date(date + 'T00:00:00.000Z') : null;
+      const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + 'T00:00:00.000Z') : null;
       if (!Number.isInteger(employeeId) || employeeId <= 0) throw new Error('Marcação ' + (index+1) + ': colaborador inválido.');
       if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0,10) !== date) throw new Error('Marcação ' + (index+1) + ': data inválida (' + date + ').');
       if (date < startDate || date > endDate) throw new Error('Marcação ' + (index+1) + ': data fora do período da escala.');
