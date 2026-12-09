@@ -321,3 +321,27 @@ header h2{font-size:24px;color:#1d2b3d}
 .export-choice-pdf>b{color:#a94c0b}
 .export-choice:disabled{opacity:.6;cursor:wait}
 @media(max-width:760px){.export-actions-large{grid-template-columns:1fr}.export-hub-heading{align-items:flex-start;flex-direction:column}.export-choice{min-height:96px;gap:11px;padding:14px}.export-choice>b{font-size:11px}}
+
+
+/* Simulador automático 5x2 */
+.auto-form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;align-items:end}
+.auto-form-grid label{display:grid;gap:6px;color:#40536b;font-size:12px;font-weight:650}
+.auto-form-grid input{width:100%;min-width:0}
+.auto-form-grid button{min-height:42px}
+.auto-hours-note{display:grid;gap:5px;align-self:stretch;padding:11px 13px;border:1px solid #dce7f3;border-radius:9px;background:#f5f9fd}
+.auto-hours-note b{font-size:12px;color:#174d7e}
+.auto-hours-note small{font-size:11px;line-height:1.45;color:#6b7b8f}
+.auto-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}
+.auto-summary>div{display:grid;gap:5px;padding:13px;border:1px solid #e1e9f1;border-radius:10px;background:#f8fbfe;min-width:0}
+.auto-summary b{font-size:20px;line-height:1.2;color:#145b91;overflow-wrap:anywhere}
+.auto-summary small{font-size:11px;line-height:1.4;color:#6c7b8e}
+.auto-note{font-size:11px;margin:8px 0 0}
+.auto-result{margin-top:15px}
+.auto-result-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:18px 0 10px}
+.auto-result-heading h3{margin:0;color:#173b63}
+.auto-virtual-note{padding:12px 14px;margin:12px 0;border:1px dashed #e0a66d;border-radius:9px;background:#fff9f3;color:#80501f;font-size:12px;line-height:1.5}
+.auto-confirm{display:grid;gap:12px;padding:15px;margin-top:18px;border:1px solid #dbe6f0;border-radius:10px;background:#f7fafd}
+.auto-confirm label{display:flex;gap:9px;align-items:flex-start;font-size:12px;line-height:1.5;color:#465970}
+.auto-confirm button{justify-self:start}
+@media(max-width:900px){.auto-form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.auto-form-grid{grid-template-columns:1fr}.auto-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.auto-summary b{font-size:17px}}
