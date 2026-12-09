@@ -52,7 +52,7 @@ $('#logout').addEventListener('click',async()=>{await api('/logout',{method:'POS
 
 document.querySelectorAll('.nav').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.page)));
 async function loadBase(){[state.departments,state.employees,state.schedules,state.holidays,state.templates]=await Promise.all([api('/departments'),api('/employees'),api('/schedules'),api('/holidays'),api('/schedule-templates')]);}
-async async function navigate(page){
+async function navigate(page){
   const views=['schedule-weekly','schedule-rules','schedule-conflicts'];
   if(views.includes(page)){state.scheduleView=page;page='schedules';}
   else if(page==='schedules')state.scheduleView='calendar';
