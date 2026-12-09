@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s);
-const state = { page: 'overview', user: null, departments: [], employees: [], schedules: [], holidays: [], templates: [] };
+const state = { page: 'overview', user: null, departments: [], employees: [], schedules: [], holidays: [], templates: [], scheduleView: 'calendar', scheduleDiagnostics: null };
 const canManage = () => ['admin','gestor'].includes(state.user?.role);
 async function api(url, options={}) {
   const r = await fetch('/api'+url, { credentials:'same-origin', headers:{'Content-Type':'application/json', ...(options.headers||{})}, ...options });
@@ -52,8 +52,18 @@ $('#logout').addEventListener('click',async()=>{await api('/logout',{method:'POS
 
 document.querySelectorAll('.nav').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.page)));
 async function loadBase(){[state.departments,state.employees,state.schedules,state.holidays,state.templates]=await Promise.all([api('/departments'),api('/employees'),api('/schedules'),api('/holidays'),api('/schedule-templates')]);}
-async function navigate(page){state.page=page;document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const names={overview:'Início',schedules:'Escalas',teams:'Equipes',employees:'Colaboradores',departments:'Setores',timekeeping:'Ponto',administration:'Administração',holidays:'Feriados',backups:'Backup e restauração',help:'Ajuda'};$('#page-title').textContent=names[page]||'SL Escalas 5x2';const root=$('#page');root.innerHTML='<p class="muted">Carregando...</p>';try{await loadBase();if(page==='help'){help();return;}({overview,employees,departments,schedules,holidays,timekeeping,backups,teams,administration}[page])();}catch(e){root.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}}
-
+async async function navigate(page){
+  const views=['schedule-weekly','schedule-rules','schedule-conflicts'];
+  if(views.includes(page)){state.scheduleView=page;page='schedules';}
+  else if(page==='schedules')state.scheduleView='calendar';
+  state.page=page;
+  document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page||b.dataset.page===state.scheduleView));
+  const names={overview:'Início',schedules:'Escalas',teams:'Equipes',employees:'Colaboradores',departments:'Setores',timekeeping:'Ponto',administration:'Administração',holidays:'Feriados',backups:'Backup e restauração',help:'Ajuda','schedule-weekly':'Conferência semanal','schedule-rules':'Regras e pendências','schedule-conflicts':'Conflitos de cobertura'};
+  $('#page-title').textContent=page==='schedules'&&state.scheduleView!=='calendar'?names[state.scheduleView]:names[page]||'SL Escalas 5x2';
+  const root=$('#page');root.innerHTML='<p class="muted">Carregando...</p>';
+  try{await loadBase();if(page==='help'){help();return;}await ({overview,employees,departments,schedules,holidays,timekeeping,backups,teams,administration}[page])();}
+  catch(e){root.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}
+}
 
 function teams(){
  $('#page').innerHTML=`<div class="hub-intro"><h3>Gestão de equipes</h3><p>Cadastre pessoas, organize setores e configure os modelos de jornada em um só lugar.</p></div><div class="hub-grid"><button class="hub-card" data-go="employees"><b>Colaboradores</b><small>Cadastro, jornada, vínculo com setor e modelo 5x2.</small><span>Abrir →</span></button><button class="hub-card" data-go="departments"><b>Setores e equipes</b><small>Organização das equipes e cobertura de fim de semana.</small><span>Configurar →</span></button></div>`;
@@ -198,6 +208,24 @@ async function schedules(){
   const deptFilter=$('#employee-template-dept-filter');if(deptFilter){const applyTemplateFilter=()=>{let visible=0;document.querySelectorAll('[data-template-dept]').forEach(row=>{const show=!deptFilter.value||row.dataset.templateDept===deptFilter.value;row.style.display=show?'':'none';if(show)visible++;});const empty=$('#employee-template-empty');if(empty)empty.hidden=visible>0;};deptFilter.onchange=applyTemplateFilter;applyTemplateFilter();}
   bindTemplateLibrary();
   await renderScheduleGrid();
+  applyScheduleView();
+}
+function applyScheduleView(){
+  const host=$('#schedule-grid');if(!host)return;
+  const view=state.scheduleView||'calendar';
+  const tabs=[['calendar','Escala'],['schedule-weekly','Conferência semanal'],['schedule-rules','Regras e pendências'],['schedule-conflicts','Conflitos de cobertura']];
+  let nav=host.querySelector('.schedule-view-tabs');
+  if(!nav){nav=document.createElement('div');nav.className='schedule-view-tabs';host.prepend(nav);}
+  nav.innerHTML=tabs.map(([key,label])=>'<button type="button" class="'+(view===key?'active':'secondary-action')+'" data-schedule-view="'+key+'">'+label+'</button>').join('');
+  nav.querySelectorAll('[data-schedule-view]').forEach(b=>b.onclick=()=>navigate(b.dataset.scheduleView==='calendar'?'schedules':b.dataset.scheduleView));
+  const matrix=host.querySelector('.grid-summary'),table=host.querySelector('.schedule-grid-scroll'),actions=host.querySelector('.schedule-actions');
+  [matrix,table,actions].forEach(el=>{if(el)el.classList.toggle('hidden',view!=='calendar');});
+  let diagnostics=host.querySelector('#schedule-diagnostics');
+  if(!diagnostics){diagnostics=document.createElement('div');diagnostics.id='schedule-diagnostics';host.append(diagnostics);}
+  if(view==='calendar'){diagnostics.classList.add('hidden');diagnostics.innerHTML='';return;}
+  const data=state.scheduleDiagnostics||{};
+  diagnostics.classList.remove('hidden');
+  diagnostics.innerHTML=view==='schedule-weekly'?(data.auditHtml||''):view==='schedule-rules'?(data.rulesHtml||''):(data.conflictsHtml||'');
 }
 function bindTemplateLibrary(){
  const form=$('#template-form');if(!form)return;
@@ -252,7 +280,9 @@ async function renderScheduleGrid(){
       }
     }
     const auditHtml=`<div class="panel weekly-audit"><div class="section-head"><div><h3>Conferência semanal</h3><p class="muted">Horas calculadas a partir dos horários cadastrados, descontando o intervalo.</p></div><span class="pill">${auditRows.length} alerta(s)</span></div>${auditRows.length?`<div class="table-scroll"><table class="audit-table"><thead><tr><th>Colaborador</th><th>Semana</th><th>Dias</th><th>Horas</th><th>Meta</th><th>Conferência</th></tr></thead><tbody>${auditRows.map(x=>`<tr><td><strong>${esc(x.name)}</strong><small>${esc(x.dept)}</small></td><td>${x.week}</td><td>${x.days}</td><td>${x.hours}h</td><td>${x.target}h</td><td class="audit-warning">${esc(x.alert)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="success-text">Nenhum alerta nas semanas completas com horários confirmados.</p>'}</div>`;
-    const validationHtml=`<div class="panel"><div class="section-head"><div><h3>Regras e pendências da planilha</h3><p class="muted">Conferência entre calendário diário, cobertura de domingos/feriados e regras do RH.</p></div><span class="pill">${validation.coverage_conflicts.length} conflito(s) de cobertura</span></div><div class="warning">Escala em rascunho: resolva os conflitos e confirme os horários pendentes antes de publicar.</div><h4>Pontos de atenção</h4><ul>${validation.warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul>${validation.coverage_conflicts.length?`<h4>Conflitos de cobertura</h4><div class="table-scroll"><table><thead><tr><th>Data</th><th>Colaborador</th><th>Área</th><th>Problema</th></tr></thead><tbody>${validation.coverage_conflicts.slice(0,30).map(c=>`<tr><td>${c.date}</td><td>${esc(c.employee)}</td><td>${esc(c.area)}</td><td class="audit-warning">${esc(c.issue)}</td></tr>`).join('')}</tbody></table></div>`:''}<details><summary>Ver rodízio diário do Financeiro (${validation.finance_plantao.length} dias)</summary><div class="table-scroll"><table><thead><tr><th>Data</th><th>Responsável</th><th>Observação</th></tr></thead><tbody>${validation.finance_plantao.map(x=>`<tr><td>${x.date}</td><td>${esc(x.employee)}</td><td>${esc(x.observation)}</td></tr>`).join('')}</tbody></table></div></details></div>`;
+        const rulesHtml=`<div class="panel"><div class="section-head"><div><h3>Regras e pendências</h3><p class="muted">Avisos do calendário e regras do RH.</p></div><span class="pill">${validation.warnings.length} pendência(s)</span></div><div class="warning">Escala em rascunho: resolva os conflitos e confirme os horários pendentes antes de publicar.</div><h4>Pendências</h4><ul>${validation.warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul><details><summary>Ver rodízio diário do Financeiro (${validation.finance_plantao.length} dias)</summary><div class="table-scroll"><table><thead><tr><th>Data</th><th>Responsável</th><th>Observação</th></tr></thead><tbody>${validation.finance_plantao.map(x=>`<tr><td>${x.date}</td><td>${esc(x.employee)}</td><td>${esc(x.observation)}</td></tr>`).join('')}</tbody></table></div></details></div>`;
+    const conflictsHtml=`<div class="panel"><div class="section-head"><div><h3>Conflitos de cobertura</h3><p class="muted">Dias e equipes que precisam de ajuste.</p></div><span class="pill">${validation.coverage_conflicts.length} conflito(s)</span></div>${validation.coverage_conflicts.length?`<div class="table-scroll"><table><thead><tr><th>Data</th><th>Colaborador</th><th>Equipe</th><th>Problema</th></tr></thead><tbody>${validation.coverage_conflicts.map(c=>`<tr><td>${c.date}</td><td>${esc(c.employee)}</td><td>${esc(c.area)}</td><td class="audit-warning">${esc(c.issue)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="success-text">Nenhum conflito de cobertura identificado.</p>'}</div>`;
+    state.scheduleDiagnostics={auditHtml,rulesHtml,conflictsHtml};
     const dateLabel=d=>d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
     const weekday=d=>['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][d.getDay()];
     host.innerHTML=`
@@ -264,8 +294,7 @@ async function renderScheduleGrid(){
       }).join('')}</tr>`).join('')}
       </tbody></table></div>
       <div class="schedule-actions"><span class="muted">Escolha “—” em uma célula já preenchida para remover aquela marcação.</span><button id="save-grid">Salvar alterações</button></div>
-      ${auditHtml}
-      ${validationHtml}
+      <div id="schedule-diagnostics" class="hidden"></div>
     `;
     $('#reset-schedule').onclick=async()=>{const scheduleId=$('#schedule-select')?.value;if(!scheduleId){alert('Selecione uma escala antes de resetar.');return;}if(!confirm('RESETAR TODA A ESCALA deste período? Todas as marcações serão apagadas e as células ficarão em branco (—). Cadastros, modelos e outros períodos serão preservados.'))return;const b=$('#reset-schedule');b.disabled=true;b.textContent='Resetando...';try{const result=await api('/schedules/'+scheduleId+'/reset',{method:'POST',body:JSON.stringify({confirm:true})});state.selectedSchedule=String(scheduleId);await loadBase();await renderScheduleGrid();alert(result.deleted+' marcações removidas. A escala ficou em branco.');}catch(err){alert('Não foi possível resetar a escala: '+err.message);b.disabled=false;b.textContent='Resetar escala completa';}};
     host.querySelectorAll('.reset-person').forEach(b=>b.onclick=async()=>{if(!confirm('Resetar somente a escala de '+b.dataset.name+' neste período? As marcações dos demais colaboradores não serão alteradas.'))return;b.disabled=true;b.textContent='Limpando...';try{const result=await api('/schedules/'+id+'/reset',{method:'POST',body:JSON.stringify({confirm:true,employee_id:Number(b.dataset.employee)})});alert(result.deleted+' marcações removidas de '+b.dataset.name+'.');await loadBase();await renderScheduleGrid();}catch(err){alert(err.message);b.disabled=false;b.textContent='Resetar colaborador';}});
@@ -326,6 +355,7 @@ async function renderScheduleGrid(){
       }
     };
     host.querySelectorAll('.day-select').forEach(sel=>{const a=map.get(sel.dataset.employee+'|'+sel.dataset.date);sel.dataset.initial=a?a.day_type:'';});
+    applyScheduleView();
   }catch(e){host.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}
 }
 
