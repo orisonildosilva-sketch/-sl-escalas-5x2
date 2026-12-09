@@ -271,15 +271,59 @@ async function renderScheduleGrid(){
     host.querySelectorAll('.reset-person').forEach(b=>b.onclick=async()=>{if(!confirm('Resetar somente a escala de '+b.dataset.name+' neste período? As marcações dos demais colaboradores não serão alteradas.'))return;b.disabled=true;b.textContent='Limpando...';try{const result=await api('/schedules/'+id+'/reset',{method:'POST',body:JSON.stringify({confirm:true,employee_id:Number(b.dataset.employee)})});alert(result.deleted+' marcações removidas de '+b.dataset.name+'.');await loadBase();await renderScheduleGrid();}catch(err){alert(err.message);b.disabled=false;b.textContent='Resetar colaborador';}});
     host.querySelectorAll('.day-select').forEach(sel=>sel.addEventListener('change',()=>{sel.className='day-select '+(sel.value||'unset');}));
     $('#save-grid').onclick=async()=>{
-      const changed=Array.from(host.querySelectorAll('.day-select')).filter(s=>s.dataset.initial!==s.value);
       const all=Array.from(host.querySelectorAll('.day-select'));
-      const payload=all.filter(s=>s.value).map(s=>{const old=map.get(s.dataset.employee+'|'+s.dataset.date);const changed=s.dataset.initial!==s.value;return {employee_id:Number(s.dataset.employee),work_date:s.dataset.date,day_type:s.value,start_time:old&&!changed?old.start_time:($('#default-start').value||'08:00'),end_time:old&&!changed?old.end_time:($('#default-end').value||'17:00'),break_minutes:old?.break_minutes??Number($('#default-break').value||60)};});
-      const cleared=assignments.filter(a=>people.some(p=>String(p.id)===String(a.employee_id)) && dates.some(d=>d.toISOString().slice(0,10)===String(a.work_date).slice(0,10)) && !payload.some(x=>x.employee_id===a.employee_id&&x.work_date===String(a.work_date).slice(0,10)));
-      cleared.forEach(a=>payload.push({employee_id:a.employee_id,work_date:String(a.work_date).slice(0,10),day_type:'remover'}));
+      const payload=all.filter(sel=>sel.value).map(sel=>{
+        const old=map.get(sel.dataset.employee+'|'+sel.dataset.date);
+        const changed=sel.dataset.initial!==sel.value;
+        return {employee_id:Number(sel.dataset.employee),work_date:sel.dataset.date,day_type:sel.value,
+          start_time:old&&!changed?old.start_time:($('#default-start').value||'08:00'),
+          end_time:old&&!changed?old.end_time:($('#default-end').value||'17:00'),
+          break_minutes:old?.break_minutes??Number($('#default-break').value||60)};
+      });
+      const cleared=assignments.filter(item=>
+        people.some(person=>String(person.id)===String(item.employee_id)) &&
+        dates.some(date=>date.toISOString().slice(0,10)===String(item.work_date).slice(0,10)) &&
+        !payload.some(row=>row.employee_id===Number(item.employee_id)&&row.work_date===String(item.work_date).slice(0,10))
+      );
+      cleared.forEach(item=>payload.push({employee_id:Number(item.employee_id),work_date:String(item.work_date).slice(0,10),day_type:'remover'}));
       if(!payload.length){alert('Não há marcações para salvar.');return;}
-      const saveButton=$('#save-grid');saveButton.disabled=true;saveButton.textContent='Salvando '+payload.length+' marcações...';
-      try{const result=await api('/schedules/'+id+'/assignments/bulk',{method:'POST',body:JSON.stringify({assignments:payload})});if(result.saved!==payload.length)throw new Error('O servidor confirmou '+result.saved+' de '+payload.length+' marcações. Confira antes de sair.');await loadBase();await renderScheduleGrid();alert('Salvamento confirmado: '+result.saved+' marcações gravadas no banco de dados.');}
-      catch(err){alert('Não foi possível salvar. Nenhuma alteração desta operação foi confirmada.\n\n'+err.message);saveButton.disabled=false;saveButton.textContent='Salvar alterações';}
+      const saveButton=$('#save-grid');
+      saveButton.disabled=true;
+      saveButton.textContent='Salvando '+payload.length+' marcações...';
+      const verifySaved=async()=>{
+        const stored=await api('/schedules/'+id+'/assignments');
+        const storedMap=new Map(stored.map(row=>[Number(row.employee_id)+'|'+String(row.work_date).slice(0,10),row]));
+        return payload.every(item=>{
+          const key=item.employee_id+'|'+item.work_date, row=storedMap.get(key);
+          if(item.day_type==='remover')return !row;
+          return !!row && row.day_type===item.day_type &&
+            (['trabalho','extra','plantao'].includes(item.day_type)
+              ? String(row.start_time).slice(0,5)===String(item.start_time).slice(0,5) &&
+                String(row.end_time).slice(0,5)===String(item.end_time).slice(0,5) &&
+                Number(row.break_minutes)===Number(item.break_minutes)
+              : true);
+        });
+      };
+      try{
+        let result;
+        try{
+          result=await api('/schedules/'+id+'/assignments/bulk',{method:'POST',body:JSON.stringify({assignments:payload})});
+        }catch(saveError){
+          if(await verifySaved()){
+            await loadBase();await renderScheduleGrid();
+            alert('Gravação localizada e conferida no banco após uma falha de comunicação. '+payload.length+' operações estão persistidas.');
+            return;
+          }
+          throw saveError;
+        }
+        if(result.saved!==payload.length||result.confirmed!==true)throw new Error('O servidor não confirmou todas as marcações.');
+        if(!(await verifySaved()))throw new Error('A conferência após salvar encontrou diferenças. Não saia desta tela; revise e tente salvar novamente.');
+        await loadBase();await renderScheduleGrid();
+        alert('Salvamento confirmado e conferido no banco de dados: '+result.written+' marcações gravadas e '+result.removed+' removidas.');
+      }catch(err){
+        alert('A gravação não foi confirmada integralmente. Suas alterações continuam na tela; não feche esta página.\n\n'+err.message);
+        saveButton.disabled=false;saveButton.textContent='Salvar alterações';
+      }
     };
     host.querySelectorAll('.day-select').forEach(sel=>{const a=map.get(sel.dataset.employee+'|'+sel.dataset.date);sel.dataset.initial=a?a.day_type:'';});
   }catch(e){host.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}
