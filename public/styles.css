@@ -293,3 +293,11 @@ header h2{font-size:24px;color:#1d2b3d}
 .hub-card:hover{background:#fafdff;border-color:#bcd2e5;filter:none}
 .hub-card b{font-size:15px}.hub-card small{font-size:12px;line-height:1.5;color:#748196;font-weight:400}.hub-card span{font-size:12px;color:#1769aa;margin-top:5px}
 @media(max-width:760px){.shell{grid-template-columns:1fr}.sidebar{border-right:0;border-bottom:1px solid #e7ecf2}.sidebar nav{grid-template-columns:repeat(2,minmax(0,1fr))}.content{padding:18px}}
+
+.nav-submenu{display:grid;gap:3px;margin:-2px 0 8px 18px;padding-left:10px;border-left:1px solid #42668b}
+.nav-sub{font-size:12px;padding:8px 10px;color:#c6d8eb;background:transparent}
+.nav-sub.active,.nav-sub:hover{background:#174a7d;color:white}
+.schedule-view-tabs{display:flex;gap:8px;flex-wrap:wrap;padding:0 0 14px}
+.schedule-view-tabs button{font-size:12px;padding:9px 12px}
+.schedule-view-tabs button.active{background:#0c559b;color:#fff}
+.schedule-view-tabs .secondary-action{background:#eef3f8;color:#34516f}
