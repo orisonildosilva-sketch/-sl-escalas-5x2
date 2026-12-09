@@ -52,7 +52,17 @@ $('#logout').addEventListener('click',async()=>{await api('/logout',{method:'POS
 
 document.querySelectorAll('.nav').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.page)));
 async function loadBase(){[state.departments,state.employees,state.schedules,state.holidays,state.templates]=await Promise.all([api('/departments'),api('/employees'),api('/schedules'),api('/holidays'),api('/schedule-templates')]);}
-async function navigate(page){state.page=page;document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const names={overview:'Visão geral',employees:'Colaboradores',departments:'Setores',schedules:'Escalas',holidays:'Feriados',timekeeping:'Ponto e jornada',backups:'Backup e restauração',help:'Central de Ajuda'};$('#page-title').textContent=names[page];const root=$('#page');root.innerHTML='<p class="muted">Carregando...</p>';try{await loadBase();if(page==='help'){help();return;}({overview,employees,departments,schedules,holidays,timekeeping,backups}[page])();}catch(e){root.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}}
+async function navigate(page){state.page=page;document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const names={overview:'Início',schedules:'Escalas',teams:'Equipes',employees:'Colaboradores',departments:'Setores',timekeeping:'Ponto',administration:'Administração',holidays:'Feriados',backups:'Backup e restauração',help:'Ajuda'};$('#page-title').textContent=names[page]||'SL Escalas 5x2';const root=$('#page');root.innerHTML='<p class="muted">Carregando...</p>';try{await loadBase();if(page==='help'){help();return;}({overview,employees,departments,schedules,holidays,timekeeping,backups,teams,administration}[page])();}catch(e){root.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}}
+
+
+function teams(){
+ $('#page').innerHTML=`<div class="hub-intro"><h3>Gestão de equipes</h3><p>Cadastre pessoas, organize setores e configure os modelos de jornada em um só lugar.</p></div><div class="hub-grid"><button class="hub-card" data-go="employees"><b>Colaboradores</b><small>Cadastro, jornada, vínculo com setor e modelo 5x2.</small><span>Abrir →</span></button><button class="hub-card" data-go="departments"><b>Setores e equipes</b><small>Organização das equipes e cobertura de fim de semana.</small><span>Configurar →</span></button></div>`;
+ $('#page').querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>navigate(b.dataset.go));
+}
+function administration(){
+ $('#page').innerHTML=`<div class="hub-intro"><h3>Administração</h3><p>Configurações gerais e proteção dos dados do SL Escalas 5x2.</p></div><div class="hub-grid"><button class="hub-card" data-go="holidays"><b>Feriados</b><small>Calendário de feriados nacionais, estaduais e municipais.</small><span>Abrir →</span></button><button class="hub-card" data-go="backups"><b>Backup e restauração</b><small>Criar cópias de segurança e recuperar dados.</small><span>Gerenciar →</span></button><button class="hub-card" data-go="help"><b>Ajuda do sistema</b><small>Orientações de uso e procedimentos.</small><span>Consultar →</span></button></div>`;
+ $('#page').querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>navigate(b.dataset.go));
+}
 
 function help(){
  const articles=[
