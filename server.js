@@ -103,11 +103,15 @@ async function init() {
   );
   await pool.query("UPDATE employees SET department_id=(SELECT id FROM departments WHERE name='Suporte') WHERE full_name='Ana Lais' AND department_id=(SELECT id FROM departments WHERE name='Escritório - Iguatu')");
   if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
-    const exists = await pool.query('SELECT id FROM users WHERE email=$1', [process.env.ADMIN_EMAIL.toLowerCase()]);
+    const email = process.env.ADMIN_EMAIL.trim().toLowerCase();
+    const hash = await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
+    const exists = await pool.query('SELECT id FROM users WHERE email=$1', [email]);
     if (!exists.rowCount) {
-      const hash = await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
-      await pool.query('INSERT INTO users(email,password_hash,role) VALUES($1,$2,$3)', [process.env.ADMIN_EMAIL.toLowerCase(), hash, 'admin']);
+      await pool.query('INSERT INTO users(email,password_hash,role) VALUES($1,$2,$3)', [email, hash, 'admin']);
       console.log('Conta administrativa inicial criada.');
+    } else {
+      await pool.query("UPDATE users SET password_hash=$1, role='admin' WHERE email=$2", [hash, email]);
+      console.log('Credenciais e perfil da conta administrativa sincronizados com as variáveis ADMIN do ambiente.');
     }
   }
 }
