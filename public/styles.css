@@ -267,3 +267,29 @@ button{
  .action-card .action-icon{flex-basis:36px;width:36px;height:36px}
  .workflow-panel,.side-info-card,.side-note{padding:16px}
 }
+
+/* Reformulação clean DEV */
+:root{background:#f7f9fc;color:#202b3c}
+.shell{grid-template-columns:220px minmax(0,1fr);background:#f7f9fc}
+.sidebar{background:#fff;color:#25364a;border-right:1px solid #e7ecf2;padding:22px 14px;box-shadow:2px 0 12px #182b4307}
+.sidebar .brand{color:#163d66;padding:0 8px}
+.sidebar .brand-mark{background:#1769aa;border-radius:11px}
+.sidebar .brand small{color:#8290a2}
+.side-caption{margin:36px 10px 12px;color:#94a0af}
+.sidebar nav{gap:5px}
+.nav,.logout{color:#526176;background:transparent;border-radius:9px;padding:11px 12px;font-weight:600}
+.nav:hover,.nav.active{background:#eaf3fb;color:#145b91}
+.nav-icon{display:inline-grid;place-items:center;width:23px;margin-right:8px;color:#3f79a9}
+.logout{margin-top:auto;border:1px solid #e3e9f0;color:#526176}
+.content{padding:28px 36px}
+header{border-bottom:1px solid #e8edf3}
+header small{color:#718096}
+header h2{font-size:24px;color:#1d2b3d}
+.environment-pill{background:#eef6fd;color:#28628f}
+.panel,.metric{border-color:#e8edf3;box-shadow:0 2px 8px #1d35500a}
+.hub-intro{margin:4px 0 20px}.hub-intro h3{font-size:20px;margin:0 0 6px;color:#20364f}.hub-intro p{margin:0;color:#748196;font-size:13px}
+.hub-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+.hub-card{display:grid;gap:8px;text-align:left;white-space:normal;padding:20px;background:#fff;color:#24364b;border:1px solid #e5ebf2;border-radius:13px;box-shadow:0 2px 8px #1d355008}
+.hub-card:hover{background:#fafdff;border-color:#bcd2e5;filter:none}
+.hub-card b{font-size:15px}.hub-card small{font-size:12px;line-height:1.5;color:#748196;font-weight:400}.hub-card span{font-size:12px;color:#1769aa;margin-top:5px}
+@media(max-width:760px){.shell{grid-template-columns:1fr}.sidebar{border-right:0;border-bottom:1px solid #e7ecf2}.sidebar nav{grid-template-columns:repeat(2,minmax(0,1fr))}.content{padding:18px}}
