@@ -301,3 +301,23 @@ header h2{font-size:24px;color:#1d2b3d}
 .schedule-view-tabs button{font-size:12px;padding:9px 12px}
 .schedule-view-tabs button.active{background:#0c559b;color:#fff}
 .schedule-view-tabs .secondary-action{background:#eef3f8;color:#34516f}
+
+
+/* Central de exportação em botões grandes */
+.export-hub{padding:20px;margin-bottom:14px;border:1px solid #dce7f3;border-radius:14px;background:#fff}
+.export-hub-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:15px}
+.export-hub-heading h3{margin:0 0 4px;color:#123b70;font-size:19px}
+.export-hub-heading p{margin:0;color:#718096;font-size:13px}
+.export-actions-large{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.export-choice{display:grid;grid-template-columns:48px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;gap:5px 13px;min-height:112px;padding:17px;text-align:left;white-space:normal;border:1px solid #dce7f3;border-radius:12px;background:#f7faff;color:#173b63}
+.export-choice:hover{background:#eef6fd;border-color:#9fc5e8;filter:none}
+.export-choice-icon{grid-row:1 / span 2;display:grid;place-items:center;width:46px;height:46px;border-radius:11px;background:#e1effb;color:#14558c;font-size:27px;font-weight:800}
+.export-choice strong,.export-choice small,.export-choice>b{display:block}
+.export-choice strong{font-size:14px;line-height:1.35}
+.export-choice small{font-size:12px;line-height:1.45;font-weight:400;color:#65758a}
+.export-choice>b{grid-column:2;color:#0c559b;font-size:12px}
+.export-choice-pdf{background:#fff9f5;border-color:#f1dfd2}
+.export-choice-pdf .export-choice-icon{background:#ffeadc;color:#a94c0b}
+.export-choice-pdf>b{color:#a94c0b}
+.export-choice:disabled{opacity:.6;cursor:wait}
+@media(max-width:760px){.export-actions-large{grid-template-columns:1fr}.export-hub-heading{align-items:flex-start;flex-direction:column}.export-choice{min-height:100px}}
