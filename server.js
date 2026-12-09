@@ -377,8 +377,8 @@ app.post('/api/schedules/:id/assignments', auth, admin, async (req, res) => {
 app.post('/api/schedules/:id/assignments/bulk', auth, admin, async (req, res) => {
   const scheduleId = Number(req.params.id);
   const items = Array.isArray(req.body.assignments) ? req.body.assignments : [];
-  if (!Number.isInteger(scheduleId) || !items.length || items.length > 2000) {
-    return res.status(400).json({ error: 'Envie uma escala e até 2.000 marcações.' });
+  if (!Number.isInteger(scheduleId) || !items.length || items.length > 20000) {
+    return res.status(400).json({ error: 'Envie uma escala e até 20.000 marcações.' });
   }
   const client = await pool.connect();
   try {
