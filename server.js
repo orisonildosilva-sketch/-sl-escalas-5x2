@@ -616,6 +616,14 @@ app.post('/api/backups',auth,admin,async(req,res)=>{
  }catch(e){await client.query('ROLLBACK');res.status(500).json({error:'Não foi possível criar o backup: '+e.message});}
  finally{client.release();}
 });
+app.delete('/api/backups/:id',auth,admin,async(req,res)=>{
+ const id=Number(req.params.id);
+ if(!Number.isInteger(id)||id<=0)return res.status(400).json({error:'Backup inválido.'});
+ const r=await pool.query('DELETE FROM system_backups WHERE id=$1 RETURNING id,label',[id]);
+ if(!r.rowCount)return res.status(404).json({error:'Backup não encontrado.'});
+ await audit(req.user.id,'delete','system_backup',id,{label:r.rows[0].label});
+ res.json({ok:true,message:'Backup #'+id+' excluído com sucesso.'});
+});
 app.get('/api/backups/:id/download',auth,admin,async(req,res)=>{
  const r=await pool.query('SELECT id,label,data,record_counts,created_at FROM system_backups WHERE id=$1',[req.params.id]);
  if(!r.rowCount)return res.status(404).json({error:'Backup não encontrado.'});
