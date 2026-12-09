@@ -52,7 +52,7 @@ $('#logout').addEventListener('click',async()=>{await api('/logout',{method:'POS
 
 document.querySelectorAll('.nav').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.page)));
 async function loadBase(){[state.departments,state.employees,state.schedules,state.holidays,state.templates]=await Promise.all([api('/departments'),api('/employees'),api('/schedules'),api('/holidays'),api('/schedule-templates')]);}
-async function navigate(page){state.page=page;document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const names={overview:'Visão geral',employees:'Colaboradores',departments:'Setores',schedules:'Escalas',holidays:'Feriados',timekeeping:'Ponto e jornada',help:'Central de Ajuda'};$('#page-title').textContent=names[page];const root=$('#page');root.innerHTML='<p class="muted">Carregando...</p>';try{await loadBase();if(page==='help'){help();return;}({overview,employees,departments,schedules,holidays,timekeeping}[page])();}catch(e){root.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}}
+async function navigate(page){state.page=page;document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const names={overview:'Visão geral',employees:'Colaboradores',departments:'Setores',schedules:'Escalas',holidays:'Feriados',timekeeping:'Ponto e jornada',backups:'Backup e restauração',help:'Central de Ajuda'};$('#page-title').textContent=names[page];const root=$('#page');root.innerHTML='<p class="muted">Carregando...</p>';try{await loadBase();if(page==='help'){help();return;}({overview,employees,departments,schedules,holidays,timekeeping,backups}[page])();}catch(e){root.innerHTML='<div class="warning">'+esc(e.message)+'</div>';}}
 
 function help(){
  const articles=[
@@ -73,6 +73,21 @@ function help(){
  root.querySelectorAll('[data-help-id]').forEach(b=>b.onclick=()=>show(articles.find(a=>a.id===b.dataset.helpId)));
  $('#help-search').oninput=()=>{const q=$('#help-search').value.toLocaleLowerCase('pt-BR');const matches=articles.filter(a=>(a.title+' '+a.group+' '+a.body.replace(/<[^>]*>/g,' ')).toLocaleLowerCase('pt-BR').includes(q));$('#help-links').innerHTML=matches.map(a=>`<button type="button" data-help-id="${a.id}">${a.title}</button>`).join('')||'<p class="muted">Nenhum tópico encontrado.</p>';root.querySelectorAll('[data-help-id]').forEach(b=>b.onclick=()=>show(articles.find(a=>a.id===b.dataset.helpId)));if(q&&matches.length===1)show(matches[0]);};
 }
+
+async function backups(){
+ const root=$('#page');
+ root.innerHTML='<div class="panel"><h3>Backup e restauração</h3><p class="muted">Proteja os cadastros, escalas, marcações, modelos, feriados e dados do ponto.</p><div class="actions"><button id="create-backup" class="primary">Fazer backup agora</button><button id="refresh-backups" class="secondary">Atualizar histórico</button></div><p id="backup-status" class="muted">Carregando histórico...</p></div><section class="panel"><h3>Histórico de backups</h3><div id="backup-list">Carregando...</div></section><div class="warning">A restauração substitui os dados atuais do sistema pelos dados da cópia escolhida. Faça um backup atual antes de restaurar.</div>';
+ const load=async()=>{
+  const list=$('#backup-list');list.innerHTML='<p class="muted">Carregando...</p>';
+  try{const rows=await api('/backups');$('#backup-status').textContent=rows.length+' backup(s) armazenado(s) no banco de dados.';list.innerHTML=rows.length?'<div class="table-wrap"><table><thead><tr><th>Backup</th><th>Data e hora</th><th>Registros</th><th>Ações</th></tr></thead><tbody>'+rows.map(b=>'<tr><td><b>'+esc(b.label)+'</b><small>#'+b.id+'</small></td><td>'+new Date(b.created_at).toLocaleString('pt-BR')+'</td><td>'+Object.values(b.record_counts||{}).reduce((a,n)=>a+Number(n||0),0)+'</td><td><button class="secondary" data-download="'+b.id+'">Baixar JSON</button> <button class="danger" data-restore="'+b.id+'">Restaurar</button></td></tr>').join('')+'</tbody></table></div>':'<p class="muted">Nenhum backup criado ainda.</p>';}
+  catch(e){list.innerHTML='<p class="error">'+esc(e.message)+'</p>';}
+ };
+ await load();
+ $('#create-backup').onclick=async()=>{const btn=$('#create-backup');btn.disabled=true;btn.textContent='Salvando backup...';try{const b=await api('/backups',{method:'POST',body:JSON.stringify({label:'Backup manual'})});$('#backup-status').textContent='Backup #'+b.id+' criado com sucesso.';await load();}catch(e){$('#backup-status').textContent='Falha: '+e.message;}finally{btn.disabled=false;btn.textContent='Fazer backup agora';}};
+ $('#refresh-backups').onclick=load;
+ $('#backup-list').onclick=async e=>{const d=e.target.closest('[data-download]'),r=e.target.closest('[data-restore]');if(d){window.location.href='/api/backups/'+d.dataset.download+'/download';return;}if(r){const id=r.dataset.restore;if(!confirm('ATENÇÃO: restaurar o backup #'+id+' substituirá os dados atuais de colaboradores, setores, escalas, marcações, modelos, feriados e ponto. Deseja continuar?'))return;if(!confirm('Confirma definitivamente? Recomendamos criar um backup do estado atual antes de prosseguir.'))return;r.disabled=true;try{const out=await api('/backups/'+id+'/restore',{method:'POST',body:JSON.stringify({confirm:true})});alert(out.message);await loadBase();await load();}catch(err){alert(err.message);r.disabled=false;}}};
+}
+
 function overview(){
  const active=state.employees.filter(x=>x.active).length;
  const draft=state.schedules.filter(x=>String(x.status||'').toLowerCase()==='rascunho').length;
