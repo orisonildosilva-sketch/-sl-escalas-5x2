@@ -179,7 +179,7 @@ async function schedules(){
       <div class="table-scroll"><table><thead><tr><th>Colaborador</th><th>Setor</th><th>Modelo</th><th>Posição inicial das folgas</th><th>Ação</th></tr></thead><tbody>${state.employees.filter(e=>e.active).map(e=>`<tr data-template-dept="${e.department_id||''}"><td>${esc(e.full_name)}</td><td>${esc(e.department_name||'—')}</td><td><select class="employee-template" data-id="${e.id}"><option value="">Sem modelo vinculado</option>${state.templates.filter(t=>!['weekend_2x2','progressive_2day'].includes(t.rotation_mode)||/técnica externa/.test((e.department_name||'').trim().toLocaleLowerCase('pt-BR'))||((e.department_name||'').trim().toLocaleLowerCase('pt-BR')==='financeiro'&&t.rotation_mode==='progressive_2day')).map(t=>`<option value="${t.id}" data-rotation="${t.rotation_mode||'fixed'}" ${String(e.schedule_template_id||'')===String(t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}</select></td><td><select class="employee-rotation-order" data-id="${e.id}" ${!/técnica externa|financeiro/i.test(e.department_name||'')?'disabled':''}><option value="">— Sem grupo</option>${[1,2,3,4].map(n=>`<option value="${n}" ${/técnica externa|financeiro/i.test(e.department_name||'')&&Number(e.weekend_rotation_order)===n?'selected':''}>Grupo ${n}</option>`).join('')}</select></td><td><button type="button" class="save-employee-template" data-id="${e.id}">Vincular</button></td></tr>`).join('')}</tbody></table><p id="employee-template-empty" class="empty" hidden>Nenhum colaborador ativo cadastrado neste setor. Confira o setor no cadastro de colaboradores.</p></div>
     </div>
     <div class="panel">
-      <div class="export-toolbar"><div><strong>Exportar escalas por setor</strong><small>Um arquivo Excel com uma aba para cada equipe, incluindo horários e folgas.</small></div><button id="export-sector-xls" type="button" class="export-button">Baixar Excel (.xls)</button></div>
+      <div class="export-hub"><div class="export-hub-heading"><div><h3>Exportar escala</h3><p>Gere arquivos prontos para compartilhar com as equipes, mantendo o padrão visual da escala.</p></div><span class="pill">Excel + PDF</span></div><div class="export-actions-large"><button id="export-sector-xls" type="button" class="export-choice export-choice-excel"><span class="export-choice-icon">▦</span><span><strong>EXPORTAR PARA EXCEL</strong><small>Uma aba para cada setor, com horários, folgas e cores.</small></span><b>Baixar Excel →</b></button><button id="export-sector-pdf" type="button" class="export-choice export-choice-pdf"><span class="export-choice-icon">▤</span><span><strong>GERAR PDF</strong><small>Relatório organizado por setor, pronto para imprimir ou enviar.</small></span><b>Gerar PDF →</b></button></div></div>
       <div class="toolbar schedule-toolbar">
         <label>Escala<select id="schedule-select"><option value="">Selecione um período</option>${state.schedules.map(s=>`<option value="${s.id}" ${String(s.id)===selectedId?'selected':''}>${esc(s.title)} · ${String(s.start_date).slice(0,10)}</option>`).join('')}</select></label>
         <label>Setor<select id="schedule-dept"><option value="">Todos os setores</option>${state.departments.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></label>
@@ -203,7 +203,7 @@ async function schedules(){
   };
   $('#schedule-select').onchange=()=>{state.selectedSchedule=$('#schedule-select').value;renderScheduleGrid();};
   $('#schedule-dept').onchange=renderScheduleGrid;
-  $('#export-sector-xls').onclick=()=>exportScheduleByDepartment($('#schedule-select').value);
+  $('#export-sector-xls').onclick=()=>exportScheduleByDepartment($('#schedule-select').value);$('#export-sector-pdf').onclick=()=>exportSchedulePdfByDepartment($('#schedule-select').value);
   document.querySelectorAll('.publish-schedule').forEach(b=>b.onclick=async()=>{if(!confirm('Publicar a escala "'+b.dataset.title+'"? Confirme que o RH revisou os horários, folgas, extras, feriados e pendências.'))return;try{await api('/schedules/'+b.dataset.id+'/status',{method:'PATCH',body:JSON.stringify({status:'publicada',confirm:true})});await loadBase();schedules();}catch(x){alert(x.message);}});document.querySelectorAll('.draft-schedule').forEach(b=>b.onclick=async()=>{if(!confirm('Voltar a escala "'+b.dataset.title+'" para rascunho? Ela deixará de aparecer como publicada.'))return;try{await api('/schedules/'+b.dataset.id+'/status',{method:'PATCH',body:JSON.stringify({status:'rascunho',confirm:true})});await loadBase();schedules();}catch(x){alert(x.message);}});document.querySelectorAll('.delete-schedule').forEach(b=>b.onclick=async()=>{if(!confirm('Excluir a escala "'+b.dataset.title+'" e TODAS as marcações vinculadas? Esta ação não pode ser desfeita.'))return;try{await api('/schedules/'+b.dataset.id,{method:'DELETE'});if(String(state.selectedSchedule)===String(b.dataset.id))state.selectedSchedule='';await loadBase();schedules();}catch(x){alert(x.message);}});
   const deptFilter=$('#employee-template-dept-filter');if(deptFilter){const applyTemplateFilter=()=>{let visible=0;document.querySelectorAll('[data-template-dept]').forEach(row=>{const show=!deptFilter.value||row.dataset.templateDept===deptFilter.value;row.style.display=show?'':'none';if(show)visible++;});const empty=$('#employee-template-empty');if(empty)empty.hidden=visible>0;};deptFilter.onchange=applyTemplateFilter;applyTemplateFilter();}
   bindTemplateLibrary();
@@ -430,6 +430,55 @@ async function exportScheduleByDepartment(scheduleId){
     alert('Arquivo Excel gerado com '+sheets.length+' abas, uma para cada setor/equipe.');
   }catch(error){alert(error.message||'Não foi possível exportar as escalas.');}
   finally{if(button){button.disabled=false;button.textContent=oldLabel||'Baixar Excel (.xls)';}}
+}
+
+
+
+async function exportSchedulePdfByDepartment(scheduleId){
+  if(!scheduleId){alert('Selecione um período de escala antes de gerar o PDF.');return;}
+  const button=$('#export-sector-pdf'),oldLabel=button?.querySelector('b')?.textContent;
+  let printWindow=null;
+  try{
+    printWindow=window.open('','_blank');
+    if(!printWindow)throw new Error('O navegador bloqueou a janela do PDF. Permita pop-ups para este sistema e tente novamente.');
+    if(button){button.disabled=true;button.querySelector('b').textContent='Preparando PDF...';}
+    const assignments=await api('/schedules/'+scheduleId+'/assignments');
+    const schedule=state.schedules.find(s=>String(s.id)===String(scheduleId));
+    if(!schedule)throw new Error('Período de escala não encontrado.');
+    const groups=new Map();
+    state.employees.filter(e=>e.active).forEach(person=>{
+      const sector=person.department_name||'Sem setor';
+      if(!groups.has(sector))groups.set(sector,[]);
+      groups.get(sector).push(person);
+    });
+    if(!groups.size)throw new Error('Não há colaboradores ativos para exportar.');
+    const start=new Date(String(schedule.start_date).slice(0,10)+'T12:00:00');
+    const end=new Date(String(schedule.end_date).slice(0,10)+'T12:00:00');
+    const dates=[];for(let d=new Date(start);d<=end;d.setDate(d.getDate()+1))dates.push(new Date(d));
+    if(dates.length>62)throw new Error('O período ultrapassa 62 dias. Divida a escala antes de exportar.');
+    const map=new Map(assignments.map(a=>[String(a.employee_id)+'|'+String(a.work_date).slice(0,10),a]));
+    const weekdays=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
+    const labels={trabalho:'TRABALHO',folga:'FOLGA',feriado:'FERIADO',extra:'EXTRA',ferias:'FÉRIAS',plantao:'PLANTÃO',pendente:'PENDENTE',falta:'FALTA',atestado:'ATESTADO'};
+    const sections=[];
+    for(const [sector,people] of groups){
+      const rows=people.sort((a,b)=>a.full_name.localeCompare(b.full_name,'pt-BR')).map(person=>{
+        const cells=dates.map(d=>{
+          const date=d.toISOString().slice(0,10),a=map.get(String(person.id)+'|'+date);
+          const kind=a?.day_type||'vazio',label=a?(labels[kind]||String(kind).toUpperCase()):'—';
+          const time=a?.start_time&&a?.end_time?'<small>'+String(a.start_time).slice(0,5)+'–'+String(a.end_time).slice(0,5)+'</small>':'';
+          return '<td class="day '+kind+'"><b>'+label+'</b>'+time+'</td>';
+        }).join('');
+        return '<tr><th class="person">'+esc(person.full_name)+'</th>'+cells+'</tr>';
+      }).join('');
+      const heads=dates.map(d=>'<th>'+weekdays[d.getDay()]+'<br>'+d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+'</th>').join('');
+      sections.push('<section class="sector"><h2>'+esc(sector)+'</h2><table><thead><tr><th class="person">COLABORADOR</th>'+heads+'</tr></thead><tbody>'+rows+'</tbody></table></section>');
+    }
+    printWindow.document.open();
+    printWindow.document.write('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Escala - '+esc(schedule.title)+'</title><style>'+
+      '@page{size:A4 landscape;margin:9mm}*{box-sizing:border-box}body{font:10px Arial,sans-serif;color:#26364a;margin:0}header{border-bottom:3px solid #1769aa;padding:0 0 9px;margin-bottom:14px}header h1{font-size:18px;color:#123b70;margin:0 0 4px}header p{margin:0;color:#617187;font-size:10px}.sector{page-break-after:always;break-after:page}.sector:last-child{page-break-after:auto;break-after:auto}h2{font-size:14px;color:#123b70;margin:12px 0 7px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #cfd8e3;padding:4px 2px;text-align:center;vertical-align:middle;overflow-wrap:anywhere}thead th{background:#eaf2fb;color:#174d7e;font-size:8px}th.person{width:135px;text-align:left;padding-left:6px}.person{font-size:9px}.day{font-size:7px}.day small{display:block;font-size:6px;margin-top:2px}.trabalho{background:#d9ead3;color:#274e13}.folga{background:#fff2cc;color:#7f6000}.extra{background:#fce4d6;color:#9c3a00}.plantao{background:#ddebf7;color:#1f4e79}.feriado{background:#e7e6e6;color:#595959}.falta{background:#f4cccc;color:#990000}.atestado,.ferias{background:#e4dfec;color:#604a7b}.pendente{background:#fff2cc;color:#7f6000}.vazio{color:#9aa4b2}.legend{margin-top:8px;color:#526071;font-size:8px}@media print{.sector{page-break-after:always}.sector:last-child{page-break-after:auto}}</style></head><body><header><h1>SEM LIMITE TELECOM · '+esc(schedule.title)+'</h1><p>Período: '+String(schedule.start_date).slice(0,10)+' a '+String(schedule.end_date).slice(0,10)+' · Gerado em '+new Date().toLocaleString('pt-BR')+'</p></header>'+sections.join('')+'<p class="legend"><b>Legenda:</b> Trabalho · Folga · Feriado · Extra · Plantão · Férias · Falta · Atestado · Pendente</p><script>window.onload=()=>setTimeout(()=>window.print(),300);<\/script></body></html>');
+    printWindow.document.close();
+  }catch(error){if(printWindow&&!printWindow.closed)printWindow.close();alert(error.message||'Não foi possível gerar o PDF.');}
+  finally{if(button){button.disabled=false;button.querySelector('b').textContent=oldLabel||'Gerar PDF →';}}
 }
 
 
